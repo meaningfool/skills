@@ -1,13 +1,13 @@
 ---
 name: workspace-clean-up
-description: Audit and clean up Git worktrees, local branches, origin branches, detached agent checkouts, and stashes. Use when the user asks to list, inspect, decide on, or clean workspace branches/worktrees from Codex, Cursor, Conductor, or similar agent-created workspaces.
+description: Audit and clean up Git worktrees, local branches, origin branches, detached agent checkouts, and stashes. Use when the user asks to list, inspect, decide on, or clean workspace branches/worktrees from Codex, Claude Code, T3 Code, Cursor, Conductor, or similar agent-created workspaces.
 ---
 
 # Workspace Clean Up
 
 Clean up repo workspace state by presenting a worktree-centered decision dashboard, then walking the user through destructive actions one item or group at a time.
 
-Do not treat branches and worktrees as separate worlds. Most agent-created branches exist because a Codex, Cursor, Conductor, or similar thread created a worktree, later created a branch, then may or may not have wrapped up. Start from worktrees, attach branch facts to them, and only list branches separately when they are not attached to any worktree.
+Do not treat branches and worktrees as separate worlds. Most agent-created branches exist because a Codex, Claude Code, T3 Code, Cursor, Conductor, or similar thread created a worktree, later created a branch, then may or may not have wrapped up. Start from worktrees, attach branch facts to them, and only list branches separately when they are not attached to any worktree.
 
 ## Inventory
 
@@ -45,6 +45,8 @@ Use compact owner and ID labels instead of full paths in the main tables:
 
 - Repo root: Owner `Primary`, ID `repo root`
 - `.codex/worktrees/<id>/<repo>`: Owner `Codex`, ID `<id>`
+- `.claude/worktrees/<id>`: Owner `Claude Code`, ID `<id>`
+- `.t3/worktrees/<repo>/<id>`: Owner `T3 Code`, ID `<id>`
 - `conductor/workspaces/<repo>/<id>`: Owner `Conductor`, ID `<id>`
 - Cursor worktree path, when recognized: Owner `Cursor`, ID from the worktree directory
 - Unknown pattern: Owner `Other`, ID as the shortest useful path segment
