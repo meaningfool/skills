@@ -20,6 +20,12 @@ Install them from there.
   enforce.
 - `test-policy` applies portable test-quality principles before implementation
   and during review; its bundled procedure also supports requested suite audits.
+- `implement-issues` implements GitHub issues one pull request at a time, each
+  built by a fresh implementer agent and checked by a fresh reviewer agent, and
+  merges each once its checks pass. `implement-issues-no-review` does the same
+  without the reviewer. Both run in any harness that can start helper agents,
+  and ask for each agent's model unless the target repository's instructions
+  name it.
 - `let-me-see` prepares an environment and manual verification scenarios.
 - `workspace-clean-up` audits and cleans Git worktrees, branches, and stashes.
 - `wrap-up` completes repository work through PR, merge, and cleanup.
