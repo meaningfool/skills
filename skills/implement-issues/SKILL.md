@@ -26,7 +26,7 @@ If the user asks to stop before merging, stop. Do not stack pull requests unless
 2. The issue manager is GitHub.
    - Use the GitHub MCP tools when present; otherwise use `gh`.
    - Use the native sub-issue and parent relationships. Never move an issue between parents.
-3. Find each role's model and effort, the implementer's and the reviewer's, in the repository's instructions. For a role they leave unset, ask the user before the first dispatch, and offer to record the answer there.
+3. Resolve each role's model and effort from `<harness>.implement_issues.implementer` and `<harness>.implement_issues.reviewer` in the session's loaded instructions, where `<harness>` is the active harness (`claude`, `codex`, etc.). When either key is unset for the active harness, ask the user before the first dispatch, and offer to save the answer in personal instructions (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`) or git-ignored local instructions (`AGENTS.local.md`, `CLAUDE.local.md`), never in a tracked `AGENTS.md` or `CLAUDE.md`.
 4. Dispatch each helper in the foreground, with no history from this session, in a worktree of its own. Give it the absolute path of its role file, its model and effort, and the inputs listed below.
    - **Claude Code:** a general-purpose agent with `isolation: "worktree"`, `model` and `effort`.
    - **Codex:** spawn it with `fork_turns: 0`.
@@ -44,7 +44,7 @@ If the user asks to stop before merging, stop. Do not stack pull requests unless
   2. Then respect the order the parent lists.
   3. Then respect any explicit order from the user, where dependencies allow it.
 - **Classify human input.** A unit needs input when its issue asks for a decision, approval, access or scope confirmation before work starts, and that input is not already recorded on the issue or given by the user in this session.
-- **Report before dispatch.** Report the units, their order, and those needing input. Then ask for all known pending inputs at once.
+- **Report before dispatch.** Report the units, their order, the resolved implementer and reviewer models and efforts, and the units needing input. Then ask for all known pending inputs at once.
 - **Waiting rules.**
   - A unit waiting for input blocks its dependents only.
   - Independent units may proceed.
@@ -147,6 +147,7 @@ A blocked unit keeps its dependents waiting.
 
 When no runnable unit remains, report:
 
+- the implementer and reviewer models and efforts used;
 - the merged pull requests and closed issues;
 - units blocked or waiting for input, with the exact question or findings;
 - anything the user still needs to verify by hand, such as a proof of done that only a person can run.
