@@ -14,24 +14,24 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { installPinnedSkill, readManifest } from "../../../scripts/install-pinned-skill.mjs";
 import { installBoundaryAssets } from "./install.mjs";
-import {
-  genericPolicyRules,
-  managedAssetIgnorePatterns,
-  supersededGenericRules,
-} from "./managed-asset-contract.mjs";
+import { managedAssetIgnorePatterns } from "./managed-asset-contract.mjs";
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(scriptDirectory, "../../..");
-const dependencyManifest = readManifest();
-const genericRules = genericPolicyRules;
 const boundaryRules = [
   "boundary-aware/require-declared-boundary",
   "boundary-aware/require-constraining-schema",
   "boundary-aware/require-bounded-tolerant-boundary",
   "boundary-aware/no-raw-boundary-data-escape",
 ];
+// Undeclared raw input: the boundary-aware rules report it in application source.
+const rawInputSource = [
+  "export function inspectRaw(input: unknown): boolean {",
+  '  return typeof input === "string";',
+  "}",
+  "",
+].join("\n");
 const root = mkdtempSync(join(tmpdir(), "boundary-aware-managed-assets-test-"));
 
 assert.equal(managedAssetIgnorePatterns.includes(".agents/**"), false);
@@ -39,7 +39,6 @@ assert.equal(managedAssetIgnorePatterns.includes("tools/**"), false);
 assert.equal(managedAssetIgnorePatterns.includes("src/**"), false);
 assert.equal(managedAssetIgnorePatterns.includes("test/**"), false);
 assert.equal(managedAssetIgnorePatterns.includes("tests/**"), false);
-assert.equal(managedAssetIgnorePatterns.includes("reports/anti-slop/**"), false);
 
 test.after(() => {
   if (process.env.KEEP_MANAGED_ASSET_TEST_ARTIFACTS === "1") {
@@ -49,7 +48,7 @@ test.after(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("managed assets stay out of target checks while both plugins remain active", async () => {
+test("managed assets stay out of target checks while the boundary plugin remains active", async () => {
   const versions = readCurrentVersions();
   const toolRoot = join(root, "toolchain");
   mkdirSync(toolRoot, { recursive: true });
@@ -85,7 +84,6 @@ test("managed assets stay out of target checks while both plugins remain active"
 
 async function testStandaloneOxlintAndOxfmt({ toolRoot }) {
   const target = await createTarget(toolRoot, "standalone");
-  assertGenericPolicyCoversPlugin(target);
   const oxlint = join(toolRoot, "node_modules/.bin/oxlint");
   const oxfmt = join(toolRoot, "node_modules/.bin/oxfmt");
   writeJson(join(target, ".oxlintrc.json"), lintConfig());
@@ -117,44 +115,21 @@ async function testStandaloneOxlintAndOxfmt({ toolRoot }) {
   assert.equal(appendMissingIgnorePatterns(join(target, ".formatignore")), false);
   assert.deepEqual(snapshot(target), formatIgnoreBefore);
 
-  writeText(join(target, "src/application.ts"), "const shape = 1;\nexport { shape };\n");
+  writeText(join(target, "src/application.ts"), rawInputSource);
   const violation = run(oxlint, ["--config", ".oxlintrc.json", "."], target);
   assert.notEqual(violation.status, 0, "standalone Oxlint must still check application source");
-  assert.match(`${violation.stdout}\n${violation.stderr}`, /no-shape-in-symbol-names/);
+  assert.match(`${violation.stdout}\n${violation.stderr}`, /require-declared-boundary/);
 
   writeText(join(target, "src/application.ts"), "export const applicationValue = 1;\n");
   assertCommand(
     run(oxlint, ["--config", ".oxlintrc.json", "."], target),
     "standalone Oxlint after repair",
   );
-  writeText(
-    join(target, "src/application.ts"),
-    [
-      "import { boundary } from '../tools/boundary-contracts/boundary-contracts.mjs';",
-      "type Request = Readonly<{ requestId: string }>;",
-      "declare const requestSchema: { parse(input: unknown): Request };",
-      "export const decodeRequest = boundary({",
-      "  schema: requestSchema,",
-      "  convert: (validated): Request => validated as Request,",
-      "});",
-      "",
-    ].join("\n"),
-  );
-  const genericInsideBoundary = run(oxlint, ["--config", ".oxlintrc.json", "."], target);
-  assert.notEqual(
-    genericInsideBoundary.status,
-    0,
-    "boundary declarations must not silence unrelated generic rules",
-  );
-  assert.match(
-    `${genericInsideBoundary.stdout}\n${genericInsideBoundary.stderr}`,
-    /require-safety-comment-for-type-assertion/,
-  );
   writeText(join(target, "src/application.ts"), "export const applicationValue = 1;\n");
   const boundaryRerun = installBoundaryAssets({ cwd: target });
   assert.equal(boundaryRerun.changed, false);
   assert.equal(
-    existsSync(join(target, "tools/oxlint/anti-slop/managed-violation.ts")),
+    existsSync(join(target, "tools/oxlint/boundary-aware/managed-violation.mjs")),
     true,
     "asset checks must not delete managed-directory files",
   );
@@ -242,10 +217,10 @@ async function testVitePlus({ toolRoot, versions }) {
     );
   }
 
-  writeText(join(target, "src/application.ts"), "const shape = 1;\nexport { shape };\n");
+  writeText(join(target, "src/application.ts"), rawInputSource);
   const violation = run(vp, ["lint"], target);
   assert.notEqual(violation.status, 0, "Vite+ must still check application source");
-  assert.match(`${violation.stdout}\n${violation.stderr}`, /no-shape-in-symbol-names/);
+  assert.match(`${violation.stdout}\n${violation.stderr}`, /require-declared-boundary/);
 }
 
 async function createTarget(toolRoot, name) {
@@ -256,41 +231,15 @@ async function createTarget(toolRoot, name) {
     private: true,
     type: "module",
   });
-  const dependencyDestination = join(target, ".agents/external-skills/install-anti-slop");
-  const dependency = await installPinnedSkill(dependencyManifest, dependencyDestination);
-  assert.equal(dependency.changed, true, `${name}: pinned dependency installed`);
-  const upstreamInstaller = join(dependencyDestination, "scripts/install.mjs");
-  assertCommand(
-    run(process.execPath, [upstreamInstaller, "tools/oxlint/anti-slop"], target),
-    `${name}: generic plugin installation`,
-  );
   const boundary = installBoundaryAssets({ cwd: target });
   assert.equal(boundary.changed, true, `${name}: boundary assets installed`);
   return target;
-}
-
-// The policy is every generic rule except the superseded ones, so a pin update
-// that changes the pinned plugin's rules must update the policy list.
-function assertGenericPolicyCoversPlugin(target) {
-  const index = readFileSync(join(target, "tools/oxlint/anti-slop/index.ts"), "utf8");
-  const pluginRules = [...index.matchAll(/^\s*"([a-z-]+)":\s*\w+Rule,$/gm)].map(
-    ([, rule]) => `anti-slop/${rule}`,
-  );
-  assert.ok(pluginRules.length > 0, "pinned generic plugin exports rules");
-  const policyRules = genericPolicyRules.filter((rule) => rule.startsWith("anti-slop/"));
-  assert.deepEqual(
-    [...policyRules, ...supersededGenericRules].sort(),
-    [...pluginRules].sort(),
-    "genericPolicyRules plus supersededGenericRules must name every pinned generic rule",
-  );
-  assert.equal(genericPolicyRules.includes("oxc/no-accumulating-spread"), true);
 }
 
 function lintConfig() {
   return {
     ignorePatterns: managedAssetIgnorePatterns,
     jsPlugins: [
-      { name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },
       { name: "boundary-aware", specifier: "./tools/oxlint/boundary-aware/index.mjs" },
     ],
     settings: {
@@ -298,7 +247,7 @@ function lintConfig() {
         failureNames: ["failure"],
       },
     },
-    rules: Object.fromEntries([...genericRules, ...boundaryRules].map((rule) => [rule, "error"])),
+    rules: Object.fromEntries(boundaryRules.map((rule) => [rule, "error"])),
   };
 }
 
@@ -308,22 +257,15 @@ function moduleConfig({ lint, fmt }) {
 
 function writeManagedViolations(target) {
   const content = "const shape={broken:true}\n";
-  writeText(join(target, "tools/oxlint/anti-slop/managed-violation.ts"), content);
   writeText(join(target, "tools/oxlint/boundary-aware/managed-violation.mjs"), content);
   writeText(join(target, "tools/boundary-contracts/managed-violation.mjs"), content);
 }
 
 async function assertIdempotentInstallation(target) {
-  rmSync(join(target, "tools/oxlint/anti-slop/managed-violation.ts"));
   rmSync(join(target, "tools/oxlint/boundary-aware/managed-violation.mjs"));
   rmSync(join(target, "tools/boundary-contracts/managed-violation.mjs"));
   const before = snapshot(target);
-  const dependency = await installPinnedSkill(
-    dependencyManifest,
-    join(target, ".agents/external-skills/install-anti-slop"),
-  );
   const boundary = installBoundaryAssets({ cwd: target });
-  assert.equal(dependency.changed, false);
   assert.equal(boundary.changed, false);
   assert.deepEqual(snapshot(target), before);
 }

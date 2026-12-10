@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const skillRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const provenanceFile = ".boundary-aware.json";
-const sourceName = "meaningfool/skills/install-boundary-aware-anti-slop";
+const sourceName = "meaningfool/skills/install-boundary-aware-lint";
 const installerVersion = 2;
 
 const components = {

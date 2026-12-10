@@ -18,16 +18,13 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { installPinnedSkill, readManifest } from "../../../scripts/install-pinned-skill.mjs";
-import { genericPolicyRules, managedAssetIgnorePatterns } from "./managed-asset-contract.mjs";
+import { managedAssetIgnorePatterns } from "./managed-asset-contract.mjs";
 import { installBoundaryAssets } from "./install.mjs";
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const skillRoot = resolve(scriptDirectory, "..");
 const repositoryRoot = resolve(scriptDirectory, "../../..");
 const companionSkill = readFileSync(join(skillRoot, "SKILL.md"), "utf8");
-const dependencyManifest = readManifest();
-const genericRules = genericPolicyRules;
 const boundaryRules = [
   "boundary-aware/require-declared-boundary",
   "boundary-aware/require-constraining-schema",
@@ -53,192 +50,139 @@ const stateNames = [
   "read-only-agents",
   "current",
   "outdated-managed",
-  "conflicting-modified-generic",
-  "conflicting-extra-generic",
-  "conflicting-unmanaged-generic",
+  "conflicting-modified-boundary",
   "conflicting-unmanaged-boundary",
 ];
 const packageManagerVersion = new Map(managers.map((manager) => [manager.name, manager.version]));
 let importNonce = 0;
 
-const rawFetch = globalThis.fetch;
-const fetchCache = new Map();
-globalThis.fetch = async (url) => {
-  const key = String(url);
-  if (fetchCache.has(key)) return cachedResponse(fetchCache.get(key));
-  const response = await rawFetch(url);
-  const content = Buffer.from(await response.arrayBuffer());
-  if (!response.ok) return cachedResponse(content, response.status, false);
-  fetchCache.set(key, content);
-  return cachedResponse(content);
-};
+assert.match(
+  companionSkill,
+  /without\s+asking\s+the\s+user\s+to\s+choose\s+policy,\s+paths,\s+severities,\s+package\s+managers,\s+or\s+replacement\s+strategies/i,
+);
+assert.match(companionSkill, /supported managers are npm, pnpm, Yarn, and Bun/i);
+
+const root = mkdtempSync(join(tmpdir(), "boundary-aware-forward-test-"));
+const failures = [];
+const results = [];
 
 try {
-  assert.match(
-    companionSkill,
-    /without asking the\s+user to choose policy, paths, severities, package managers, or replacement\s+strategies/i,
-  );
-  assert.match(companionSkill, /supported managers are npm, pnpm, Yarn, and Bun/i);
+  const versions = readCurrentDependencyVersions();
+  const fixtureEvidence = runSharedFixtureChecks(root, versions);
+  const brownfieldEvidence = await runBrownfieldCriticalPath(root, versions);
 
-  const root = mkdtempSync(join(tmpdir(), "boundary-aware-forward-test-"));
-  const failures = [];
-  const results = [];
+  for (const manager of managers) {
+    for (const config of configStyles) {
+      const combination = `${manager.name}/${config.name}`;
+      const freshTarget = createTarget(root, manager, config, "fresh", versions);
+      const fresh = await invokeCompanionSkill(freshTarget, versions);
+      assert.equal(fresh.inspection.packageManager, manager.name, combination);
+      assert.equal(fresh.inspection.configStyle, config.name, combination);
+      assert.equal(fresh.boundary.changed, true, combination);
+      assertNoExternalInstall(freshTarget, combination);
+      assertChecks(fresh, combination);
+      const installedOxlint = runInstalledOxlintFixtures(freshTarget, fixtureEvidence.oxlintBinary);
+      results.push({
+        combination,
+        state: "fresh",
+        evidence: { ...fresh, fixtureEvidence: { ...fixtureEvidence, installedOxlint } },
+      });
 
-  try {
-    const versions = readCurrentDependencyVersions();
-    const fixtureEvidence = runSharedFixtureChecks(root, versions);
-    const brownfieldEvidence = await runBrownfieldCriticalPath(root, versions);
+      const readOnlyAgentsTarget = createTarget(root, manager, config, "read-only-agents", versions);
+      const agentsDirectory = join(readOnlyAgentsTarget, ".agents");
+      mkdirSync(agentsDirectory, { recursive: true });
+      chmodSync(agentsDirectory, 0o555);
+      const readOnlyAgentsBefore = snapshot(agentsDirectory);
+      const readOnlyAgents = await invokeCompanionSkill(readOnlyAgentsTarget, versions);
+      assert.equal(readOnlyAgents.boundary.changed, true, combination);
+      assert.equal(statMode(agentsDirectory), 0o555, combination);
+      assert.deepEqual(snapshot(agentsDirectory), readOnlyAgentsBefore, combination);
+      assertNoExternalInstall(readOnlyAgentsTarget, combination);
+      assertChecks(readOnlyAgents, combination);
+      const readOnlyAgentsRerun = await invokeCompanionSkill(readOnlyAgentsTarget, versions);
+      assert.equal(readOnlyAgentsRerun.boundary.changed, false, combination);
+      assert.equal(statMode(agentsDirectory), 0o555, combination);
+      assert.deepEqual(snapshot(agentsDirectory), readOnlyAgentsBefore, combination);
+      results.push({ combination, state: "read-only-agents", evidence: { ...readOnlyAgents, fixtureEvidence } });
 
-    for (const manager of managers) {
-      for (const config of configStyles) {
-        const combination = `${manager.name}/${config.name}`;
-        const freshTarget = createTarget(root, manager, config, "fresh", versions);
-        const fresh = await invokeCompanionSkill(freshTarget, versions);
-        assert.equal(fresh.inspection.packageManager, manager.name, combination);
-        assert.equal(fresh.inspection.configStyle, config.name, combination);
-        assert.equal(fresh.dependency.changed, true, combination);
-        assert.equal(fresh.dependency.temporaryCleaned, true, combination);
-        assert.equal(fresh.boundary.changed, true, combination);
-        assertNoExternalInstall(freshTarget, combination);
-        assertChecks(fresh, combination);
-        const installedOxlint = runInstalledOxlintFixtures(freshTarget, fixtureEvidence.oxlintBinary);
-        results.push({
-          combination,
-          state: "fresh",
-          evidence: { ...fresh, fixtureEvidence: { ...fixtureEvidence, installedOxlint } },
-        });
+      const currentTarget = cloneTarget(root, freshTarget, manager, config, "current");
+      const currentBefore = snapshot(currentTarget);
+      const current = await invokeCompanionSkill(currentTarget, versions);
+      assert.equal(current.boundary.changed, false, combination);
+      assert.deepEqual(snapshot(currentTarget), currentBefore, combination);
+      assertNoExternalInstall(currentTarget, combination);
+      assertChecks(current, combination);
+      results.push({ combination, state: "current", evidence: { ...current, fixtureEvidence } });
 
-        const readOnlyAgentsTarget = createTarget(root, manager, config, "read-only-agents", versions);
-        const agentsDirectory = join(readOnlyAgentsTarget, ".agents");
-        mkdirSync(agentsDirectory, { recursive: true });
-        chmodSync(agentsDirectory, 0o555);
-        const readOnlyAgentsBefore = snapshot(agentsDirectory);
-        const readOnlyAgents = await invokeCompanionSkill(readOnlyAgentsTarget, versions);
-        assert.equal(readOnlyAgents.dependency.changed, true, combination);
-        assert.equal(readOnlyAgents.dependency.temporaryCleaned, true, combination);
-        assert.equal(readOnlyAgents.boundary.changed, true, combination);
-        assert.equal(statMode(agentsDirectory), 0o555, combination);
-        assert.deepEqual(snapshot(agentsDirectory), readOnlyAgentsBefore, combination);
-        assertNoExternalInstall(readOnlyAgentsTarget, combination);
-        assertChecks(readOnlyAgents, combination);
-        const readOnlyAgentsRerun = await invokeCompanionSkill(readOnlyAgentsTarget, versions);
-        assert.equal(readOnlyAgentsRerun.dependency.changed, false, combination);
-        assert.equal(readOnlyAgentsRerun.dependency.temporaryCleaned, true, combination);
-        assert.equal(readOnlyAgentsRerun.boundary.changed, false, combination);
-        assert.equal(statMode(agentsDirectory), 0o555, combination);
-        assert.deepEqual(snapshot(agentsDirectory), readOnlyAgentsBefore, combination);
-        results.push({ combination, state: "read-only-agents", evidence: { ...readOnlyAgents, fixtureEvidence } });
+      const outdatedTarget = cloneTarget(root, freshTarget, manager, config, "outdated-managed");
+      makeManagedInstallationsOutdated(outdatedTarget);
+      const outdated = await invokeCompanionSkill(outdatedTarget, versions);
+      assert.equal(outdated.boundary.changed, true, combination);
+      assertNoExternalInstall(outdatedTarget, combination);
+      assertChecks(outdated, combination);
+      const outdatedAfter = snapshot(outdatedTarget);
+      const outdatedRerun = await invokeCompanionSkill(outdatedTarget, versions);
+      assert.equal(outdatedRerun.boundary.changed, false, combination);
+      assert.deepEqual(snapshot(outdatedTarget), outdatedAfter, combination);
+      assertNoExternalInstall(outdatedTarget, combination);
+      results.push({
+        combination,
+        state: "outdated-managed",
+        evidence: { first: { ...outdated, fixtureEvidence }, rerun: outdatedRerun },
+      });
 
-        const currentTarget = cloneTarget(root, freshTarget, manager, config, "current");
-        const currentBefore = snapshot(currentTarget);
-        const current = await invokeCompanionSkill(currentTarget, versions);
-        assert.equal(current.dependency.changed, false, combination);
-        assert.equal(current.dependency.temporaryCleaned, true, combination);
-        assert.equal(current.boundary.changed, false, combination);
-        assert.deepEqual(snapshot(currentTarget), currentBefore, combination);
-        assertNoExternalInstall(currentTarget, combination);
-        assertChecks(current, combination);
-        results.push({ combination, state: "current", evidence: { ...current, fixtureEvidence } });
+      const modifiedBoundaryTarget = cloneTarget(
+        root,
+        freshTarget,
+        manager,
+        config,
+        "conflicting-modified-boundary",
+      );
+      const modifiedBoundaryPath = join(modifiedBoundaryTarget, "tools/oxlint/boundary-aware/index.mjs");
+      writeText(modifiedBoundaryPath, "// modified by the target\n");
+      await expectConflict(
+        modifiedBoundaryTarget,
+        "conflicting-modified-boundary",
+        new RegExp(escapeRegExp(modifiedBoundaryPath)),
+        failures,
+      );
 
-        const outdatedTarget = cloneTarget(root, freshTarget, manager, config, "outdated-managed");
-        makeManagedInstallationsOutdated(outdatedTarget);
-        const outdated = await invokeCompanionSkill(outdatedTarget, versions);
-        assert.equal(outdated.dependency.changed, true, combination);
-        assert.equal(outdated.dependency.temporaryCleaned, true, combination);
-        assert.equal(outdated.boundary.changed, true, combination);
-        assertNoExternalInstall(outdatedTarget, combination);
-        assertChecks(outdated, combination);
-        const outdatedAfter = snapshot(outdatedTarget);
-        const outdatedRerun = await invokeCompanionSkill(outdatedTarget, versions);
-        assert.equal(outdatedRerun.dependency.changed, false, combination);
-        assert.equal(outdatedRerun.dependency.temporaryCleaned, true, combination);
-        assert.equal(outdatedRerun.boundary.changed, false, combination);
-        assert.deepEqual(snapshot(outdatedTarget), outdatedAfter, combination);
-        assertNoExternalInstall(outdatedTarget, combination);
-        results.push({
-          combination,
-          state: "outdated-managed",
-          evidence: { first: { ...outdated, fixtureEvidence }, rerun: outdatedRerun },
-        });
-
-        const modifiedGenericTarget = cloneTarget(root, freshTarget, manager, config, "conflicting-modified-generic");
-        const modifiedGenericPath = join(modifiedGenericTarget, "tools/oxlint/anti-slop/index.ts");
-        writeText(modifiedGenericPath, "// modified by the target\n");
-        await expectConflict(
-          modifiedGenericTarget,
-          "conflicting-modified-generic",
-          new RegExp(escapeRegExp(modifiedGenericPath)),
-          failures,
-        );
-
-        const extraGenericTarget = cloneTarget(root, freshTarget, manager, config, "conflicting-extra-generic");
-        const extraGenericPath = join(extraGenericTarget, "tools/oxlint/anti-slop/empty-directory");
-        mkdirSync(extraGenericPath, { recursive: true });
-        await expectConflict(
-          extraGenericTarget,
-          "conflicting-extra-generic",
-          new RegExp(escapeRegExp(extraGenericPath)),
-          failures,
-        );
-
-        const unmanagedGenericTarget = cloneTarget(root, freshTarget, manager, config, "conflicting-unmanaged-generic");
-        const genericProvenancePath = join(unmanagedGenericTarget, "tools/oxlint/anti-slop/.upstream.json");
-        rmSync(genericProvenancePath);
-        await expectConflict(
-          unmanagedGenericTarget,
-          "conflicting-unmanaged-generic",
-          /unmanaged generic anti-slop installation.*tools\/oxlint\/anti-slop/,
-          failures,
-        );
-
-        const boundaryConflictTarget = cloneTarget(
-          root,
-          freshTarget,
-          manager,
-          config,
-          "conflicting-unmanaged-boundary",
-        );
-        rmSync(
-          join(boundaryConflictTarget, "tools/oxlint/boundary-aware/.boundary-aware.json"),
-        );
-        await expectConflict(
-          boundaryConflictTarget,
-          "conflicting-unmanaged-boundary",
-          /invalid boundary-aware provenance|unmanaged boundary-aware installation|different managed installation/,
-          failures,
-        );
-      }
-    }
-
-    assert.equal(results.length, managers.length * configStyles.length * 4);
-    assert.equal(failures.length, 0, JSON.stringify(failures, null, 2));
-    console.log(
-      `Forward-test matrix passed: ${managers.length} package managers x ${configStyles.length} Oxlint styles x ${stateNames.length} installation states.`,
-    );
-    console.log(`Successful reruns were byte-for-byte stable in ${results.length} state checks.`);
-    console.log(`Shared fixture evidence: ${fixtureEvidence.runtime}`);
-    console.log(`Oxlint fixture evidence: ${fixtureEvidence.sourceOxlint}`);
-    console.log(`Brownfield fixture evidence: ${brownfieldEvidence}`);
-    console.log(`Dependency evidence: ${dependencyManifest.source}@${dependencyManifest.revision}`);
-    console.log(`Oxlint evidence: oxlint@${versions.oxlint}, @oxlint/plugins@${versions.plugins}`);
-  } finally {
-    if (process.env.KEEP_FORWARD_TEST_ARTIFACTS === "1") {
-      console.log(`Kept disposable forward-test repositories at ${root}.`);
-    } else {
-      rmSync(root, { recursive: true, force: true });
-      console.log("Removed disposable forward-test repositories after diagnosis.");
+      const boundaryConflictTarget = cloneTarget(
+        root,
+        freshTarget,
+        manager,
+        config,
+        "conflicting-unmanaged-boundary",
+      );
+      rmSync(
+        join(boundaryConflictTarget, "tools/oxlint/boundary-aware/.boundary-aware.json"),
+      );
+      await expectConflict(
+        boundaryConflictTarget,
+        "conflicting-unmanaged-boundary",
+        /invalid boundary-aware provenance|unmanaged boundary-aware installation|different managed installation/,
+        failures,
+      );
     }
   }
-} finally {
-  globalThis.fetch = rawFetch;
-}
 
-function cachedResponse(content, status = 200, ok = true) {
-  return {
-    ok,
-    status,
-    arrayBuffer: async () => Buffer.from(content),
-  };
+  assert.equal(results.length, managers.length * configStyles.length * 4);
+  assert.equal(failures.length, 0, JSON.stringify(failures, null, 2));
+  console.log(
+    `Forward-test matrix passed: ${managers.length} package managers x ${configStyles.length} Oxlint styles x ${stateNames.length} installation states.`,
+  );
+  console.log(`Successful reruns were byte-for-byte stable in ${results.length} state checks.`);
+  console.log(`Shared fixture evidence: ${fixtureEvidence.runtime}`);
+  console.log(`Oxlint fixture evidence: ${fixtureEvidence.sourceOxlint}`);
+  console.log(`Brownfield fixture evidence: ${brownfieldEvidence}`);
+  console.log(`Oxlint evidence: oxlint@${versions.oxlint}, @oxlint/plugins@${versions.plugins}`);
+} finally {
+  if (process.env.KEEP_FORWARD_TEST_ARTIFACTS === "1") {
+    console.log(`Kept disposable forward-test repositories at ${root}.`);
+  } else {
+    rmSync(root, { recursive: true, force: true });
+    console.log("Removed disposable forward-test repositories after diagnosis.");
+  }
 }
 
 function createTarget(root, manager, config, state, versions) {
@@ -307,21 +251,16 @@ function writeForwardChecks(target, config, manager, mode = "enforcement") {
     needles: [
       ...installedIgnores,
       ...(mode === "enforcement" ? [
-        ...genericRules,
         ...boundaryRules,
-        "anti-slop",
         "boundary-aware",
-        "./tools/oxlint/anti-slop/index.ts",
         "./tools/oxlint/boundary-aware/index.mjs",
       ] : []),
     ],
     required: [
-      "tools/oxlint/anti-slop/index.ts",
-      "tools/oxlint/anti-slop/.upstream.json",
       "tools/oxlint/boundary-aware/index.mjs",
       "tools/boundary-contracts/boundary-contracts.mjs",
       "tools/boundary-contracts/boundary-contracts.d.mts",
-      ...(mode === "brownfield" ? [".oxlint.anti-slop.json"] : []),
+      ...(mode === "brownfield" ? [".oxlint.boundary-aware.json"] : []),
     ],
     mode,
   };
@@ -350,9 +289,9 @@ if (mode === "format:check") {
   for (const file of textFiles(root)) assert.equal(readFileSync(file, "utf8").endsWith("\\n"), true, file);
 }
 if (contract.mode === "brownfield") {
-  assert.equal(typeof packageJson.scripts["anti-slop:check"], "string");
-  assert.match(readFileSync(join(root, ".oxlint.anti-slop.json"), "utf8"), /anti-slop/);
-  assert.equal(existsSync(join(root, "reports/anti-slop")), false);
+  assert.equal(typeof packageJson.scripts["boundary-aware:check"], "string");
+  assert.match(readFileSync(join(root, ".oxlint.boundary-aware.json"), "utf8"), /boundary-aware/);
+  assert.equal(existsSync(join(root, "reports")), false);
 }
 console.log(mode + " passed");
 
@@ -389,208 +328,18 @@ process.exit(result.status ?? 1);
 
 async function invokeCompanionSkill(target, versions, mode = "enforcement") {
   const inspection = inspectTarget(target);
-  const temporaryRoot = mkdtempSync(join(tmpdir(), "boundary-aware-upstream-"));
-  const dependencyDestination = join(temporaryRoot, "install-anti-slop");
-  const upstreamPlugin = join(target, "tools/oxlint/anti-slop");
-  let upstreamAction = "current";
-  const dependencyRevision = dependencyManifest.revision;
-  let result;
-
-  try {
-    await installPinnedSkill(dependencyManifest, dependencyDestination);
-    const genericStatus = inspectGenericInstallation(target, dependencyManifest);
-    if (!genericStatus.current) {
-      const script = join(dependencyDestination, "scripts/install.mjs");
-      const installerArgs = [script, "tools/oxlint/anti-slop"];
-      if (genericStatus.exists) installerArgs.push("--force");
-      const installerResult = run(process.execPath, installerArgs, target);
-      assertCommand(installerResult, "upstream install-anti-slop");
-      assertGenericAssetsMatch(upstreamPlugin, dependencyManifest);
-      writeGenericProvenance(upstreamPlugin, dependencyManifest);
-      assert.equal(inspectGenericInstallation(target, dependencyManifest).current, true);
-      upstreamAction = genericStatus.exists ? "upgraded" : "fresh";
-    }
-
-    const boundary = installBoundaryAssets({ cwd: target });
-    await mergeOxlintConfiguration(target, inspection.config, mode);
-    const checks = runChecks(target, inspection.packageManager, mode);
-    await assertConfiguration(target, inspection.config, mode);
-    result = {
-      inspection,
-      mode,
-      dependency: {
-        changed: upstreamAction !== "current",
-        revision: dependencyRevision,
-        temporaryCleaned: false,
-      },
-      upstream: upstreamAction,
-      boundary,
-      checks,
-      provenance: collectProvenance(target),
-      dependencyVersions: versions,
-    };
-    return result;
-  } finally {
-    rmSync(temporaryRoot, { recursive: true, force: true });
-    if (result) result.dependency.temporaryCleaned = !existsSync(temporaryRoot);
-  }
-}
-
-function genericFiles(manifest) {
-  return manifest.files
-    .filter((file) => file.path.startsWith("assets/anti-slop/"))
-    .map((file) => ({
-      path: file.path.slice("assets/anti-slop/".length),
-      source: file.path,
-      sha256: file.sha256,
-    }));
-}
-
-function genericProvenance(manifest) {
+  const boundary = installBoundaryAssets({ cwd: target });
+  await mergeOxlintConfiguration(target, inspection.config, mode);
+  const checks = runChecks(target, inspection.packageManager, mode);
+  await assertConfiguration(target, inspection.config, mode);
   return {
-    name: manifest.name,
-    source: manifest.source,
-    branch: manifest.branch,
-    revision: manifest.revision,
-    path: manifest.path,
-    files: manifest.files,
-    installedFiles: genericFiles(manifest),
+    inspection,
+    mode,
+    boundary,
+    checks,
+    provenance: collectProvenance(target),
+    dependencyVersions: versions,
   };
-}
-
-function writeGenericProvenance(destination, manifest) {
-  writeText(
-    join(destination, ".upstream.json"),
-    `${JSON.stringify(genericProvenance(manifest), null, 2)}\n`,
-  );
-}
-
-function inspectGenericInstallation(target, manifest) {
-  const destination = join(target, "tools/oxlint/anti-slop");
-  if (!existsSync(destination)) return { exists: false, current: false };
-  if (!lstatSync(destination).isDirectory()) {
-    throw new Error(`Generic anti-slop destination is not a directory: ${destination}.`);
-  }
-  const provenancePath = join(destination, ".upstream.json");
-  if (!existsSync(provenancePath)) {
-    throw new Error(
-      `Refusing to overwrite an unmanaged generic anti-slop installation at ${destination}; ` +
-        `expected provenance at ${provenancePath}.`,
-    );
-  }
-
-  let provenance;
-  try {
-    provenance = JSON.parse(readFileSync(provenancePath, "utf8"));
-  } catch {
-    throw new Error(`Refusing to use invalid generic anti-slop provenance at ${provenancePath}.`);
-  }
-  if (
-    provenance?.name !== manifest.name ||
-    provenance?.source !== manifest.source ||
-    provenance?.branch !== manifest.branch ||
-    provenance?.path !== manifest.path ||
-    !Array.isArray(provenance.installedFiles) ||
-    provenance.installedFiles.length === 0
-  ) {
-    throw new Error(`Refusing to overwrite a different generic anti-slop installation at ${destination}.`);
-  }
-
-  const recorded = new Map(
-    provenance.installedFiles.map((file) => {
-      if (
-        !file ||
-        typeof file.path !== "string" ||
-        typeof file.source !== "string" ||
-        file.source !== `assets/anti-slop/${file.path}` ||
-        !/^[0-9a-f]{64}$/.test(file.sha256) ||
-        file.path.startsWith("/") ||
-        file.path.includes("\\") ||
-        file.path.split("/").includes("..") ||
-        !file.path
-      ) {
-        throw new Error(`Refusing to use invalid generic anti-slop file metadata at ${provenancePath}.`);
-      }
-      return [file.path, file];
-    }),
-  );
-  if (recorded.size !== provenance.installedFiles.length) {
-    throw new Error(`Refusing to use incomplete generic anti-slop file metadata at ${provenancePath}.`);
-  }
-
-  const actual = walkEntries(destination).filter((path) => path !== ".upstream.json");
-  const expected = expectedGenericEntries(recorded.keys());
-  const expectedEntries = new Set(expected);
-  const unexpected = actual.filter((path) => !expectedEntries.has(path));
-  const missing = expected.filter((path) => !actual.includes(path));
-  if (unexpected.length || missing.length) {
-    const conflicts = [
-      ...unexpected.map((path) => join(destination, path)),
-      ...missing.map((path) => join(destination, path)),
-    ];
-    throw new Error(
-      `Generic anti-slop installation has an exact file conflict at ${conflicts.join(", ")}; ` +
-        "review it before running the installer again.",
-    );
-  }
-  for (const [path, file] of recorded) {
-    const actualDigest = sha256(readFileSync(join(destination, path)));
-    if (actualDigest !== file.sha256) {
-      throw new Error(
-        `Managed generic anti-slop file changed locally: ${join(destination, path)}; ` +
-          "review it before running the installer again.",
-      );
-    }
-  }
-
-  const expectedCurrent = genericFiles(manifest);
-  const current =
-    provenance.revision === manifest.revision &&
-    JSON.stringify(provenance.files) === JSON.stringify(manifest.files) &&
-    JSON.stringify(provenance.installedFiles) === JSON.stringify(expectedCurrent) &&
-    JSON.stringify(expected) === JSON.stringify(expectedGenericEntries(expectedCurrent.map((file) => file.path)));
-  return { exists: true, current };
-}
-
-function expectedGenericEntries(filePaths) {
-  const paths = [...filePaths];
-  const entries = new Set(paths);
-  for (const path of paths) {
-    const parts = path.split("/");
-    for (let index = 1; index < parts.length; index += 1) {
-      entries.add(`${parts.slice(0, index).join("/")}/`);
-    }
-  }
-  return [...entries].sort();
-}
-
-function assertGenericAssetsMatch(destination, manifest) {
-  const expectedFiles = genericFiles(manifest);
-  const expected = expectedGenericEntries(expectedFiles.map((file) => file.path));
-  const actual = walkEntries(destination).filter((path) => path !== ".upstream.json");
-  const expectedEntries = new Set(expected);
-  const unexpected = actual.filter((path) => !expectedEntries.has(path));
-  const missing = expected.filter((path) => !actual.includes(path));
-  if (unexpected.length || missing.length) {
-    const conflicts = [
-      ...unexpected.map((path) => join(destination, path)),
-      ...missing.map((path) => join(destination, path)),
-    ];
-    throw new Error(
-      `Verified generic anti-slop assets have an exact file conflict at ${conflicts.join(", ")}; ` +
-        "review the upstream installer output before recording provenance.",
-    );
-  }
-  for (const file of expectedFiles) {
-    const target = join(destination, file.path);
-    const actualDigest = sha256(readFileSync(target));
-    if (actualDigest !== file.sha256) {
-      throw new Error(
-        `Verified generic anti-slop file has an unexpected hash at ${target}; ` +
-          `expected ${file.sha256}, got ${actualDigest}.`,
-      );
-    }
-  }
 }
 
 function inspectTarget(target) {
@@ -612,7 +361,6 @@ function inspectTarget(target) {
 async function mergeOxlintConfiguration(target, config, mode = "enforcement") {
   const existing = await readConfig(target, config);
   const pluginEntries = [
-    { name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },
     { name: "boundary-aware", specifier: "./tools/oxlint/boundary-aware/index.mjs" },
   ];
   const additions = {
@@ -623,7 +371,7 @@ async function mergeOxlintConfiguration(target, config, mode = "enforcement") {
         failureNames: ["failure"],
       },
     },
-    rules: Object.fromEntries([...genericRules, ...boundaryRules].map((rule) => [rule, "error"])),
+    rules: Object.fromEntries(boundaryRules.map((rule) => [rule, "error"])),
   };
 
   const merge = (base) => ({
@@ -668,7 +416,7 @@ async function mergeOxlintConfiguration(target, config, mode = "enforcement") {
 
 function writeBrownfieldConfig(target, base, merge) {
   writeIfChanged(
-    join(target, ".oxlint.anti-slop.json"),
+    join(target, ".oxlint.boundary-aware.json"),
     `${JSON.stringify(merge(base), null, 2)}\n`,
   );
 }
@@ -678,7 +426,7 @@ function addBrownfieldScript(target) {
   const packageJson = JSON.parse(readFileSync(packagePath, "utf8"));
   const scripts = {
     ...(packageJson.scripts ?? {}),
-    "anti-slop:check": "oxlint --config .oxlint.anti-slop.json .",
+    "boundary-aware:check": "oxlint --config .oxlint.boundary-aware.json .",
   };
   writeIfChanged(packagePath, `${JSON.stringify({ ...packageJson, scripts }, null, 2)}\n`);
 }
@@ -759,16 +507,15 @@ async function assertConfiguration(target, config, mode = "enforcement") {
   const source = readFileSync(join(target, config.file), "utf8");
   const expectedNormalEntries = mode === "brownfield"
     ? installedIgnores
-    : [...genericRules, ...boundaryRules, ...installedIgnores];
+    : [...boundaryRules, ...installedIgnores];
   for (const needle of expectedNormalEntries) {
     assert.match(source, new RegExp(escapeRegExp(needle)), `${config.file}: ${needle}`);
   }
   if (mode === "brownfield") {
-    assert.doesNotMatch(source, /anti-slop\/no-shape-in-symbol-names/);
     assert.doesNotMatch(source, /boundary-aware\/require-declared-boundary/);
-    const brownfield = readFileSync(join(target, ".oxlint.anti-slop.json"), "utf8");
-    for (const needle of [...genericRules, ...boundaryRules, ...installedIgnores]) {
-      assert.match(brownfield, new RegExp(escapeRegExp(needle)), `.oxlint.anti-slop.json: ${needle}`);
+    const brownfield = readFileSync(join(target, ".oxlint.boundary-aware.json"), "utf8");
+    for (const needle of [...boundaryRules, ...installedIgnores]) {
+      assert.match(brownfield, new RegExp(escapeRegExp(needle)), `.oxlint.boundary-aware.json: ${needle}`);
     }
   }
   let lintIgnorePatterns = null;
@@ -804,29 +551,15 @@ async function assertConfiguration(target, config, mode = "enforcement") {
 }
 
 function collectProvenance(target) {
-  const upstreamPath = join(target, "tools/oxlint/anti-slop/.upstream.json");
   const pluginPath = join(target, "tools/oxlint/boundary-aware/.boundary-aware.json");
   const runtimePath = join(target, "tools/boundary-contracts/.boundary-aware.json");
   return {
-    upstream: JSON.parse(readFileSync(upstreamPath, "utf8")),
     boundaryPlugin: JSON.parse(readFileSync(pluginPath, "utf8")),
     boundaryRuntime: JSON.parse(readFileSync(runtimePath, "utf8")),
   };
 }
 
 function makeManagedInstallationsOutdated(target) {
-  const upstreamPath = join(target, "tools/oxlint/anti-slop/.upstream.json");
-  const upstream = JSON.parse(readFileSync(upstreamPath, "utf8"));
-  upstream.revision = "0".repeat(40);
-  const oldGenericContent = "// old managed generic plugin\n";
-  writeText(join(target, "tools/oxlint/anti-slop/index.ts"), oldGenericContent);
-  upstream.installedFiles = upstream.installedFiles.map((file) =>
-    file.path === "index.ts"
-      ? { ...file, sha256: sha256(Buffer.from(oldGenericContent)) }
-      : file,
-  );
-  writeText(upstreamPath, `${JSON.stringify(upstream, null, 2)}\n`);
-
   for (const component of [
     ["tools/oxlint/boundary-aware", "index.mjs"],
     ["tools/boundary-contracts", "boundary-contracts.mjs"],
@@ -932,8 +665,6 @@ async function runBrownfieldCriticalPath(root, versions) {
       "export function inspectRaw(input: unknown): boolean {",
       '  return typeof input === "string";',
       "}",
-      "const shape = 1;",
-      "export { shape };",
       "",
     ].join("\n"),
   );
@@ -950,17 +681,16 @@ async function runBrownfieldCriticalPath(root, versions) {
   };
   const policyRun = run(
     "npm",
-    ["run", "--silent", "anti-slop:check"],
+    ["run", "--silent", "boundary-aware:check"],
     target,
     environment,
   );
   assert.notEqual(policyRun.status, 0, "brownfield check reports active findings");
   assert.match(
     policyRun.stdout + "\n" + policyRun.stderr,
-    /require-declared-boundary|no-shape-in-symbol-names/,
+    /require-declared-boundary/,
   );
   assert.equal(run("npm", ["run", "--silent", "lint"], target, environment).status, 0);
-  assert.equal(existsSync(join(target, "reports/anti-slop")), false);
   assert.equal(existsSync(join(target, "tools/oxlint/boundary-aware/assessment.mjs")), false);
   assert.equal(existsSync(join(target, "reports")), false);
 
@@ -977,7 +707,7 @@ async function runBrownfieldCriticalPath(root, versions) {
     "export const applicationValue = 1;\n",
   );
   assert.equal(
-    run("npm", ["run", "--silent", "anti-slop:check"], target, environment).status,
+    run("npm", ["run", "--silent", "boundary-aware:check"], target, environment).status,
     0,
   );
   const enforcement = await invokeCompanionSkill(target, versions, "enforcement");
@@ -1095,17 +825,6 @@ function walkFiles(directory, prefix = "") {
   }).sort();
 }
 
-function walkEntries(directory, prefix = "") {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-    const absolutePath = join(directory, entry.name);
-    if (entry.isSymbolicLink()) throw new Error(`Unexpected symlink in generic anti-slop installation: ${absolutePath}`);
-    if (entry.isDirectory()) return [`${path}/`, ...walkEntries(absolutePath, path)];
-    if (entry.isFile()) return [path];
-    return [];
-  }).sort();
-}
-
 function writeText(path, content) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);
@@ -1158,10 +877,6 @@ function assertChecks(result, combination) {
     ["lint", "typecheck", "format:check"],
     combination,
   );
-  assert.equal(result.provenance.upstream.revision, dependencyManifest.revision, combination);
-  assert.equal(result.provenance.upstream.source, dependencyManifest.source, combination);
-  assert.equal(result.provenance.upstream.branch, dependencyManifest.branch, combination);
-  assert.deepEqual(result.provenance.upstream.files, dependencyManifest.files, combination);
-  assert.deepEqual(result.provenance.upstream.installedFiles, genericFiles(dependencyManifest), combination);
-  assert.equal(result.provenance.boundaryPlugin.source, "meaningfool/skills/install-boundary-aware-anti-slop", combination);
+  assert.equal(result.provenance.boundaryPlugin.source, "meaningfool/skills/install-boundary-aware-lint", combination);
+  assert.equal(result.provenance.boundaryRuntime.source, "meaningfool/skills/install-boundary-aware-lint", combination);
 }

@@ -83,8 +83,8 @@ tests for recognized and unrecognized input.
 The boundary-aware rules enforce suspicious use of open parameters,
 constraining schemas, bounded tolerant descriptors, narrow converter results,
 and the absence of assertion laundering. A declaration discharges only the
-undeclared-boundary diagnostic; unrelated Anti-Slop rules continue to apply
-inside it.
+undeclared-boundary diagnostic; the target's other lint rules continue to
+apply inside it.
 
 Treat lint as a guard against recognizable patterns, not proof of semantic
 correctness. Imported schemas and custom validators still need review.
