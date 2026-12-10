@@ -30,6 +30,7 @@ const boundaryRules = [
   "boundary-aware/require-constraining-schema",
   "boundary-aware/require-bounded-tolerant-boundary",
   "boundary-aware/no-raw-boundary-data-escape",
+  "boundary-aware/no-constant-declare-guard",
 ];
 const installedIgnores = managedAssetIgnorePatterns;
 const managers = [
@@ -60,7 +61,7 @@ assert.match(
   companionSkill,
   /without\s+asking\s+the\s+user\s+to\s+choose\s+policy,\s+paths,\s+severities,\s+package\s+managers,\s+or\s+replacement\s+strategies/i,
 );
-assert.match(companionSkill, /supported managers are npm, pnpm, Yarn, and Bun/i);
+assert.match(companionSkill, /supported\s+managers\s+are\s+npm,\s+pnpm,\s+Yarn,\s+and\s+Bun/i);
 
 const root = mkdtempSync(join(tmpdir(), "boundary-aware-forward-test-"));
 const failures = [];
@@ -172,7 +173,7 @@ try {
     `Forward-test matrix passed: ${managers.length} package managers x ${configStyles.length} Oxlint styles x ${stateNames.length} installation states.`,
   );
   console.log(`Successful reruns were byte-for-byte stable in ${results.length} state checks.`);
-  console.log(`Shared fixture evidence: ${fixtureEvidence.runtime}`);
+  console.log(`Shared fixture evidence: ${fixtureEvidence.installer}`);
   console.log(`Oxlint fixture evidence: ${fixtureEvidence.sourceOxlint}`);
   console.log(`Brownfield fixture evidence: ${brownfieldEvidence}`);
   console.log(`Oxlint evidence: oxlint@${versions.oxlint}, @oxlint/plugins@${versions.plugins}`);
@@ -258,8 +259,7 @@ function writeForwardChecks(target, config, manager, mode = "enforcement") {
     ],
     required: [
       "tools/oxlint/boundary-aware/index.mjs",
-      "tools/boundary-contracts/boundary-contracts.mjs",
-      "tools/boundary-contracts/boundary-contracts.d.mts",
+      "tools/oxlint/boundary-aware/rules/no-constant-declare-guard.mjs",
       ...(mode === "brownfield" ? [".oxlint.boundary-aware.json"] : []),
     ],
     mode,
@@ -283,7 +283,7 @@ assert.equal(existsSync(join(root, ".agents/external-skills")), false, ".agents/
 assert.equal(existsSync(join(root, ".agents/skills")), false, ".agents/skills must not persist");
 
 if (mode === "typecheck") {
-  assert.match(readFileSync(join(root, "tools/boundary-contracts/boundary-contracts.d.mts"), "utf8"), /Boundary/);
+  assert.match(readFileSync(join(root, "tools/oxlint/boundary-aware/index.mjs"), "utf8"), /boundaryAwarePlugin/);
 }
 if (mode === "format:check") {
   for (const file of textFiles(root)) assert.equal(readFileSync(file, "utf8").endsWith("\\n"), true, file);
@@ -366,11 +366,6 @@ async function mergeOxlintConfiguration(target, config, mode = "enforcement") {
   const additions = {
     ignorePatterns: installedIgnores,
     jsPlugins: pluginEntries,
-    settings: {
-      "boundary-contracts": {
-        failureNames: ["failure"],
-      },
-    },
     rules: Object.fromEntries(boundaryRules.map((rule) => [rule, "error"])),
   };
 
@@ -378,13 +373,6 @@ async function mergeOxlintConfiguration(target, config, mode = "enforcement") {
     ...base,
     ignorePatterns: unique([...(base.ignorePatterns ?? []), ...additions.ignorePatterns]),
     jsPlugins: uniqueBySpecifier([...(base.jsPlugins ?? []), ...additions.jsPlugins]),
-    settings: {
-      ...(base.settings ?? {}),
-      "boundary-contracts": {
-        ...(base.settings?.["boundary-contracts"] ?? {}),
-        ...additions.settings["boundary-contracts"],
-      },
-    },
     rules: { ...(base.rules ?? {}), ...additions.rules },
   });
 
@@ -552,31 +540,22 @@ async function assertConfiguration(target, config, mode = "enforcement") {
 
 function collectProvenance(target) {
   const pluginPath = join(target, "tools/oxlint/boundary-aware/.boundary-aware.json");
-  const runtimePath = join(target, "tools/boundary-contracts/.boundary-aware.json");
   return {
     boundaryPlugin: JSON.parse(readFileSync(pluginPath, "utf8")),
-    boundaryRuntime: JSON.parse(readFileSync(runtimePath, "utf8")),
   };
 }
 
 function makeManagedInstallationsOutdated(target) {
-  for (const component of [
-    ["tools/oxlint/boundary-aware", "index.mjs"],
-    ["tools/boundary-contracts", "boundary-contracts.mjs"],
-  ]) {
-    const componentRoot = join(target, component[0]);
-    const provenancePath = join(componentRoot, ".boundary-aware.json");
-    const provenance = JSON.parse(readFileSync(provenancePath, "utf8"));
-    const oldContent = `// old managed ${component[1]}\n`;
-    writeText(join(componentRoot, component[1]), oldContent);
-    provenance.version = 0;
-    provenance.files = provenance.files.map((file) =>
-      file.path === component[1]
-        ? { ...file, sha256: sha256(Buffer.from(oldContent)) }
-        : file,
-    );
-    writeText(provenancePath, `${JSON.stringify(provenance, null, 2)}\n`);
-  }
+  const pluginRoot = join(target, "tools/oxlint/boundary-aware");
+  const provenancePath = join(pluginRoot, ".boundary-aware.json");
+  const provenance = JSON.parse(readFileSync(provenancePath, "utf8"));
+  const oldContent = "// old managed index.mjs\n";
+  writeText(join(pluginRoot, "index.mjs"), oldContent);
+  provenance.version = 0;
+  provenance.files = provenance.files.map((file) =>
+    file.path === "index.mjs" ? { ...file, sha256: sha256(Buffer.from(oldContent)) } : file,
+  );
+  writeText(provenancePath, `${JSON.stringify(provenance, null, 2)}\n`);
 }
 
 function assertNoExternalInstall(target, combination) {
@@ -728,10 +707,6 @@ async function runBrownfieldCriticalPath(root, versions) {
   return "brownfield ordinary lint findings, no generated artifacts, enforcement clean";
 }
 function runSharedFixtureChecks(root, versions) {
-  const accepted = run(process.execPath, ["--test", join(skillRoot, "fixtures/accepted.test.mjs")], repositoryRoot);
-  assertCommand(accepted, "boundary runtime accepted fixtures");
-  const rejected = run(process.execPath, ["--test", join(skillRoot, "fixtures/rejected.test.mjs")], repositoryRoot);
-  assertCommand(rejected, "boundary runtime rejected fixtures");
   const installer = run(process.execPath, ["--test", join(scriptDirectory, "install.test.mjs")], repositoryRoot);
   assertCommand(installer, "boundary installer fixtures");
   const oxlintRoot = join(root, "oxlint-tool");
@@ -763,13 +738,14 @@ function runSharedFixtureChecks(root, versions) {
   );
   assertCommand(sourceOxlint, "source boundary-aware Oxlint fixtures");
   return {
-    runtime: "accepted/rejected runtime and installer fixtures passed",
+    installer: "installer fixtures passed",
     sourceOxlint: "source boundary-aware Oxlint fixtures passed",
     oxlintBinary,
   };
 }
 
 function runInstalledOxlintFixtures(target, oxlintBinary) {
+  const installedPlugin = join(target, "tools/oxlint/boundary-aware/index.mjs");
   const result = run(
     process.execPath,
     [
@@ -777,11 +753,12 @@ function runInstalledOxlintFixtures(target, oxlintBinary) {
       "--oxlint",
       oxlintBinary,
       "--plugin",
-      join(target, "tools/oxlint/boundary-aware/index.mjs"),
+      installedPlugin,
     ],
     target,
   );
   assertCommand(result, `installed boundary-aware Oxlint fixtures for ${target}`);
+  assert.match(result.stdout, new RegExp(`passed for ${escapeRegExp(installedPlugin)}`));
   return "installed boundary-aware Oxlint fixtures passed";
 }
 
@@ -878,5 +855,4 @@ function assertChecks(result, combination) {
     combination,
   );
   assert.equal(result.provenance.boundaryPlugin.source, "meaningfool/skills/install-boundary-aware-lint", combination);
-  assert.equal(result.provenance.boundaryRuntime.source, "meaningfool/skills/install-boundary-aware-lint", combination);
 }

@@ -1,30 +1,39 @@
 import {
   collectReturnStatements,
+  getEffectSchemaDecodedParameters,
   getFunctionReturnType,
+  isEffectSchemaDecodeApplication,
   isOpenExpression,
   isOpenType,
-  unwrapExpression,
+  readEffectSchemaScope,
 } from "../shared.mjs";
+
+// The containers an Effect Schema decode returns its owned value in.
+const decodeResultTypes = new Set(["Effect", "Exit", "Option", "Promise", "Result"]);
 
 export const noRawBoundaryDataEscapeRule = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "Prevent open results and assertion laundering from escaping boundary converters.",
+        "Prevent open results and assertion laundering from escaping Effect Schema decodes.",
     },
     messages: {
-      inlineConverterRequired:
-        "Keep boundary converters inline so their result can be checked for open output and assertion laundering.",
-      openOutput:
-        "This boundary converter returns an open value. Return a narrow owned contract without any, unknown, unrestricted records, or assertion laundering.",
+      openDecodedOutput:
+        "This Effect Schema decode's owned value escapes as an open value. Return the decoded type without any, unknown, unrestricted records, or assertion laundering.",
     },
   },
   create(context) {
     let typeAliases = new Map();
+    let scope = readEffectSchemaScope({ body: [] });
+    const checkFunction = (node) => checkDecodingFunction(node, scope, typeAliases, context);
 
     return {
+      ArrowFunctionExpression: checkFunction,
+      FunctionDeclaration: checkFunction,
+      FunctionExpression: checkFunction,
       Program(node) {
+        scope = readEffectSchemaScope(node);
         typeAliases = new Map(
           node.body
             .filter(
@@ -36,103 +45,82 @@ export const noRawBoundaryDataEscapeRule = {
         );
       },
       CallExpression(node) {
-        const strictConvert = getStrictConvert(node);
-        if (strictConvert !== undefined && !isCallback(unwrapExpression(strictConvert))) {
-          context.report({
-            node: strictConvert ?? node,
-            messageId: "inlineConverterRequired",
-          });
-          return;
-        }
-        for (const callback of getDescriptorCallbacks(node)) {
-          checkConverter(callback, typeAliases, context);
+        if (!isEffectSchemaDecodeApplication(node, scope)) return;
+        const assertion = enclosingAssertion(node);
+        if (assertion !== null && isOpenExpression(assertion, typeAliases)) {
+          context.report({ node: assertion, messageId: "openDecodedOutput" });
         }
       },
     };
   },
 };
 
-function getStrictConvert(call) {
-  const callee = unwrapExpression(call.callee);
-  if (callee?.type !== "Identifier" || callee.name !== "boundary") return undefined;
-  const descriptor = unwrapExpression(call.arguments?.[0]);
-  if (descriptor?.type !== "ObjectExpression") return null;
-  return propertyValue(descriptor, "convert");
-}
+// A function that reads an open parameter only through Effect Schema decodes is a trust-boundary
+// decoder: what it returns is the owned value, so it must not escape as an open value.
+function checkDecodingFunction(node, scope, typeAliases, context) {
+  if (getEffectSchemaDecodedParameters(node, scope, context.sourceCode).length === 0) return;
 
-function getDescriptorCallbacks(call) {
-  const callee = unwrapExpression(call.callee);
-  const descriptor = unwrapExpression(call.arguments?.[0]);
-  if (descriptor?.type !== "ObjectExpression") return [];
-
-  if (callee?.type === "Identifier" && callee.name === "boundary") {
-    const convert = unwrapExpression(propertyValue(descriptor, "convert"));
-    return isCallback(convert) ? [convert] : [];
+  const returnType = getFunctionReturnType(node);
+  if (isOpenType(unwrapDecodeResultType(returnType), typeAliases)) {
+    context.report({ node: returnType, messageId: "openDecodedOutput" });
   }
 
-  if (!isTolerantCallee(callee)) return [];
-  const variants = unwrapExpression(propertyValue(descriptor, "variants"));
-  if (variants?.type !== "ArrayExpression") return [];
-  return variants.elements.flatMap((element) => {
-    const variant = unwrapExpression(element);
-    if (variant?.type !== "ObjectExpression") return [];
-    const convert = unwrapExpression(propertyValue(variant, "convert"));
-    return isCallback(convert) ? [convert] : [];
-  });
-}
+  // An assertion directly around a decode is reported where the decode is.
+  const aroundDecode = (assertion) =>
+    isEffectSchemaDecodeApplication(skipResultWrappers(assertion.expression), scope);
 
-function checkConverter(callback, typeAliases, context) {
-  const returnType = getFunctionReturnType(callback);
-  if (isOpenType(returnType, typeAliases)) {
-    context.report({ node: returnType, messageId: "openOutput" });
-  }
-
-  for (const returned of collectReturnStatements(callback)) {
+  for (const returned of collectReturnStatements(node)) {
     const expression = returned.argument ?? returned.expression ?? returned;
-    if (containsOpenAssertion(expression, typeAliases)) {
-      context.report({ node: expression, messageId: "openOutput" });
+    if (containsOpenAssertion(expression, typeAliases, new Set(), aroundDecode)) {
+      context.report({ node: expression, messageId: "openDecodedOutput" });
     }
   }
 }
 
-function containsOpenAssertion(node, aliases, seen = new Set()) {
+const resultWrappers = new Set(["AwaitExpression", "ParenthesizedExpression", "YieldExpression"]);
+
+// A decode's result seen through parentheses, `await` and `yield*`.
+function skipResultWrappers(node) {
+  let current = node;
+  while (resultWrappers.has(current?.type)) current = current.argument ?? current.expression;
+  return current;
+}
+
+// `Effect.Effect<A, E>`, `Promise<A>` and the other decode results hold the owned value as `A`.
+function unwrapDecodeResultType(type) {
+  if (type?.type !== "TSTypeReference") return type;
+  const name =
+    type.typeName?.type === "TSQualifiedName" ? type.typeName.right?.name : type.typeName?.name;
+  const owned = type.typeArguments?.params?.[0];
+  return decodeResultTypes.has(name) && owned !== undefined ? owned : type;
+}
+
+// The type assertion a decode's result is wrapped in, through parentheses, `await` and `yield*`.
+function enclosingAssertion(node) {
+  let current = node.parent;
+  while (resultWrappers.has(current?.type)) current = current.parent;
+  return current?.type === "TSAsExpression" ||
+    current?.type === "TSTypeAssertion" ||
+    current?.type === "TSSatisfiesExpression"
+    ? current
+    : null;
+}
+
+function containsOpenAssertion(node, aliases, seen = new Set(), reported = () => false) {
   if (node === null || typeof node !== "object" || seen.has(node)) return false;
   seen.add(node);
-  if (isOpenExpression(node, aliases)) return true;
+  if (isOpenExpression(node, aliases) && !reported(node)) return true;
   for (const [key, value] of Object.entries(node)) {
     if (key === "parent" || key === "tokens" || key === "comments" || key === "loc") {
       continue;
     }
     if (Array.isArray(value)) {
-      if (value.some((child) => containsOpenAssertion(child, aliases, seen))) return true;
-    } else if (containsOpenAssertion(value, aliases, seen)) {
+      if (value.some((child) => containsOpenAssertion(child, aliases, seen, reported))) {
+        return true;
+      }
+    } else if (containsOpenAssertion(value, aliases, seen, reported)) {
       return true;
     }
   }
   return false;
-}
-
-function isTolerantCallee(callee) {
-  return (
-    callee?.type === "MemberExpression" &&
-    !callee.computed &&
-    callee.object?.type === "Identifier" &&
-    callee.object.name === "boundary" &&
-    callee.property?.type === "Identifier" &&
-    callee.property.name === "tolerant"
-  );
-}
-
-function propertyValue(object, name) {
-  const property = object.properties.find((candidate) =>
-    candidate.type === "Property" &&
-    !candidate.computed &&
-    ((candidate.key.type === "Identifier" && candidate.key.name === name) ||
-      (candidate.key.type === "Literal" && candidate.key.value === name)),
-  );
-  return property?.value ?? null;
-}
-
-function isCallback(node) {
-  return node?.type === "ArrowFunctionExpression" || node?.type === "FunctionExpression";
 }

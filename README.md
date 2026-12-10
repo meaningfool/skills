@@ -13,10 +13,11 @@ Install them from there.
 
 ## Standalone skills
 
-- `install-boundary-aware-lint` installs the boundary-aware Oxlint plugin, its
-  runtime, a safe asset installer, a brownfield check, and verification
-  fixtures. It also guides writing and reviewing the strict/default and bounded
-  tolerant boundary declarations those rules enforce.
+- `install-boundary-aware-lint` installs the boundary-aware Oxlint plugin for
+  projects that use Effect Schema, with a safe asset installer, a brownfield
+  check, and verification fixtures. Its rules require raw runtime data to be
+  decoded once at its trust boundary. It also guides writing and reviewing
+  those decodes and `Schema.declare` guards.
 - `test-policy` applies portable test-quality principles before implementation
   and during review; its bundled procedure also supports requested suite audits.
 - `implement-issues` implements GitHub issues one pull request at a time, each

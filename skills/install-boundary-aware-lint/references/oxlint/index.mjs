@@ -1,3 +1,4 @@
+import { noConstantDeclareGuardRule } from "./rules/no-constant-declare-guard.mjs";
 import { noRawBoundaryDataEscapeRule } from "./rules/no-raw-boundary-data-escape.mjs";
 import { requireDeclaredBoundaryRule } from "./rules/require-declared-boundary.mjs";
 import { requireConstrainingSchemaRule } from "./rules/require-constraining-schema.mjs";
@@ -12,6 +13,7 @@ const boundaryAwarePlugin = {
     "require-constraining-schema": requireConstrainingSchemaRule,
     "require-declared-boundary": requireDeclaredBoundaryRule,
     "no-raw-boundary-data-escape": noRawBoundaryDataEscapeRule,
+    "no-constant-declare-guard": noConstantDeclareGuardRule,
   },
 };
 

@@ -42,16 +42,18 @@ const components = {
         "rules/require-bounded-tolerant-boundary.mjs",
         "references/oxlint/rules/require-bounded-tolerant-boundary.mjs",
       ],
-    ],
-  },
-  runtime: {
-    defaultDestination: "tools/boundary-contracts",
-    files: [
-      ["boundary-contracts.mjs", "references/boundary-contracts.mjs"],
-      ["boundary-contracts.d.mts", "references/boundary-contracts.d.mts"],
+      [
+        "rules/no-constant-declare-guard.mjs",
+        "references/oxlint/rules/no-constant-declare-guard.mjs",
+      ],
     ],
   },
 };
+
+// Earlier versions also installed a boundary() runtime here. The installer
+// leaves such a folder untouched and reports it, because application code may
+// still import it.
+const retiredRuntimeDestination = "tools/boundary-contracts";
 
 function fail(message) {
   throw new Error(message);
@@ -259,62 +261,51 @@ function replaceManagedDirectory(component) {
 export function installBoundaryAssets({
   cwd = process.cwd(),
   pluginDestination = components.plugin.defaultDestination,
-  runtimeDestination = components.runtime.defaultDestination,
 } = {}) {
   const root = resolve(cwd);
-  const resolvedPluginDestination = resolve(root, pluginDestination);
-  const resolvedRuntimeDestination =
-    runtimeDestination === null ? null : resolve(root, runtimeDestination);
-  if (resolvedRuntimeDestination === resolvedPluginDestination) {
-    fail("Boundary-aware plugin and runtime destinations must be different paths.");
-  }
+  const component = prepareComponent("plugin", resolve(root, pluginDestination));
+  const changed = !filesMatch(component);
+  if (changed) replaceManagedDirectory(component);
 
-  const prepared = [prepareComponent("plugin", resolvedPluginDestination)];
-  if (runtimeDestination !== null) {
-    prepared.push(prepareComponent("runtime", resolvedRuntimeDestination));
-  }
-  const results = prepared.map((component) => ({
-    component: component.componentName,
-    destination: component.destination,
-    changed: !filesMatch(component),
-  }));
+  return {
+    changed,
+    components: [{ component: "plugin", destination: component.destination, changed }],
+    retiredRuntime: findRetiredRuntime(root),
+  };
+}
 
-  for (const [index, component] of prepared.entries()) {
-    if (results[index].changed) replaceManagedDirectory(component);
+function findRetiredRuntime(root) {
+  const destination = resolve(root, retiredRuntimeDestination);
+  const metadataPath = join(destination, provenanceFile);
+  if (!existsSync(metadataPath)) return null;
+  try {
+    return JSON.parse(readFileSync(metadataPath, "utf8"))?.component === "runtime"
+      ? destination
+      : null;
+  } catch {
+    return null;
   }
-
-  return { changed: results.some((result) => result.changed), components: results };
 }
 
 function usage() {
   return [
     "Usage:",
-    "  node scripts/install.mjs [--destination <plugin-path>] [--runtime-destination <runtime-path>] [--skip-runtime]",
+    "  node scripts/install.mjs [--destination <plugin-path>]",
     "",
     "Paths are resolved relative to the target repository's current directory.",
   ].join("\n");
 }
 
-function option(args, name, fallback) {
-  const index = args.indexOf(name);
-  return index === -1 ? fallback : args[index + 1];
-}
-
 export function parseArguments(args) {
   if (args.includes("--help")) return { help: true };
-  const destination = option(args, "--destination", components.plugin.defaultDestination);
-  const runtimeDestination = option(
-    args,
-    "--runtime-destination",
-    components.runtime.defaultDestination,
-  );
-  if (!destination || (!runtimeDestination && !args.includes("--skip-runtime"))) {
-    fail("Installation destinations must be non-empty paths.");
+  let destination = components.plugin.defaultDestination;
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] !== "--destination") fail(`Unknown argument: ${args[index]}\n${usage()}`);
+    destination = args[index + 1];
+    index += 1;
   }
-  return {
-    destination,
-    runtimeDestination: args.includes("--skip-runtime") ? null : runtimeDestination,
-  };
+  if (!destination) fail("The installation destination must be a non-empty path.");
+  return { destination };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -323,13 +314,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (options.help) {
       console.log(usage());
     } else {
-      const result = installBoundaryAssets({
-        pluginDestination: options.destination,
-        runtimeDestination: options.runtimeDestination,
-      });
+      const result = installBoundaryAssets({ pluginDestination: options.destination });
       for (const component of result.components) {
         console.log(
           `${component.changed ? "Installed/updated" : "Already current"} ${component.component} at ${component.destination}`,
+        );
+      }
+      if (result.retiredRuntime !== null) {
+        console.log(
+          `Left the retired boundary runtime untouched at ${result.retiredRuntime}; ` +
+            "remove it once nothing imports it.",
         );
       }
     }

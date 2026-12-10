@@ -1,101 +1,140 @@
-# Writing boundary declarations
+# Writing trust-boundary decodes
 
-Use [boundary-contracts.mjs](boundary-contracts.mjs) as the portable runtime
-vocabulary. Application code imports the target-owned copy that the installer
-writes; it must not depend on this skill directory at runtime.
+A declaration is a trust-boundary decode: an Effect Schema `decodeUnknown*`
+call that turns raw runtime data into an owned application value. The
+boundary-aware rules recognize Effect Schema only through imports from
+`effect` or `effect/Schema`.
 
 ## Place the trust transition
 
-A boundary is the one-time transition from an untrusted runtime representation
-to an owned application value. Resolve suspicious raw handling by improving an
-internal type, moving validation to the real ingress, declaring
-`boundary({...})`, or declaring a justified `boundary.tolerant({...})`.
+Decode raw data once, at its actual ingress: HTTP payloads, provider data,
+configuration, stored state, and queued or scheduled payloads. Return the owned
+value, and have downstream code use it.
 
-Leave precisely typed internal functions outside this API. A declaration is
-not a substitute for improving an internal contract.
-
-Prefer named top-level declarations in recognizable boundary or adapter
-modules. Treat that placement as review guidance rather than a path-based lint
-rule.
-
-### Strict/default boundary
-
-Use `boundary({...})` for application-controlled HTTP, service, current
-persistence, and other stable contracts:
+Resolve an undeclared-boundary finding by improving an internal type, by moving
+validation to the real ingress, or by decoding the parameter there:
 
 ```ts
-const decodeRequest = boundary({
-  schema: requestSchema,
-  convert: (validated) => ({
-    requestId: validated.requestId,
-  }),
-});
+import { Schema } from "effect";
+
+const Request = Schema.Struct({ requestId: Schema.String });
+type Request = typeof Request.Type;
+
+export const decodeRequest = (raw: unknown): Request =>
+  Schema.decodeUnknownSync(Request)(raw);
 ```
 
-Require a constraining schema that rejects input outside the accepted contract.
-The converter receives only validated data and returns a narrow owned value.
-Keep the converter inline so lint can inspect its result.
-Schemas that return `any`, `unknown`, `object`, `{}`, unrestricted records, or
-their input unchanged do not establish a boundary.
+A function whose open parameter is read only as a decode's raw input is the
+trust boundary. Any other read of that parameter fails lint, including a read
+in a nested function and a `Schema.is(...)` guard, which certifies the raw
+value instead of decoding it.
+
+Leave precisely typed communication between owned components without a decode.
+A decode is not a substitute for improving an internal contract.
+
+## Classify the transition
+
+- Stable application-controlled HTTP, service, configuration, and current
+  persistence contracts decode strictly, with one constraining schema.
+- Independently evolving provider data, explicitly supported external versions,
+  and time-bounded legacy migrations may decode tolerantly, with a
+  `Schema.Union` of their variants. Every variant is a constraining schema, so
+  anything else fails.
+- Reusable nested schemas and current-contract predicates remain schemas or
+  typed predicates.
+- Sanitizers remain typed transformations or sinks unless they perform a real
+  transition into a narrower owned value.
+
+```ts
+// Provider v1 and v2 events are both still delivered.
+const ProviderEvent = Schema.Union([ProviderEventV1, ProviderEventV2]);
+
+export const decodeProviderEvent = (raw: unknown): ProviderEvent =>
+  Schema.decodeUnknownSync(ProviderEvent)(raw);
+```
+
+Use a tolerant decode only when you can name its compatibility need. Keep that
+justification beside the declaration and keep every variant finite and
+intentional.
+
+## Constrain the schema
 
 Match the schema to the consumer's fields, types, and accepted variants.
-Generic JSON validation alone is not a consumer contract. Use a concrete schema
-after JSON sanitation when needed, for example
-`z.json().pipe(z.object({ service: z.string() }))`. Use a schema directly for
-generic JSON observation in a test or sink; retain the consumer assertions and
-verify that no application contract is being bypassed.
+`Schema.Unknown`, `Schema.Any`, `Schema.ObjectKeyword`, `Schema.Json`, an empty
+`Schema.Struct({})`, or a record, array, or nullable of one, does not establish
+an owned value.
 
-### Tolerant boundary
+`Schema.Json` alone establishes JSON compatibility, not a consumer contract. A
+health decoder whose consumer reads `service` must reject `{ service: 42 }`.
+`Schema.Struct({ service: Schema.String })` establishes that contract; use
+`Schema.fromJsonString(...)` to decode it from a JSON string.
 
-Use `boundary.tolerant({...})` only for a bounded compatibility need:
-independently evolving provider data, explicitly supported external versions,
-or a time-bounded legacy migration.
+For generic JSON observation in a test or sink, use the JSON schema directly
+and keep the assertions that test the real system. If a helper promises a
+typed application value instead, validate that concrete contract at its
+ingress.
+
+## Keep the decoded value owned
+
+Return the decoded type, or `Effect`, `Exit`, `Option`, `Promise` or `Result`
+of it. Do not widen it to `any`, `unknown` or an unrestricted record, and do
+not assert it to one. A type assertion after a decode does not substitute for
+validation.
+
+## Write `Schema.declare` guards that check
+
+A `Schema.declare` guard must check the value. A guard that returns a constant
+boolean certifies raw data as owned without decoding it:
 
 ```ts
-const adaptProviderEvent = boundary.tolerant({
-  source: "provider:event",
-  variants: [
-    {
-      schema: providerV1Schema,
-      convert: (validated) => ({ kind: "message", text: validated.text }),
-    },
-    {
-      schema: providerV2Schema,
-      convert: (validated) => ({ kind: "message", text: validated.message }),
-    },
-  ],
-  otherwise: failure("UNRECOGNIZED_PROVIDER_EVENT"),
-});
+// Accepted: the guard checks the value.
+export const Url = Schema.declare((value): value is URL => value instanceof URL);
+
+// Rejected: the guard certifies anything.
+export const Run = Schema.declare((value): value is Run => true);
 ```
 
-Keep the descriptor declarative: a non-empty static source, a finite non-empty
-variant list, a constraining schema and validated converter for every variant,
-and an explicit `failure(...)` fallback. The runtime tries variants in order,
-returns `success(ownedValue)` for the first recognized value, and returns the
-declared failure when none match. Keep converters inline so lint can inspect
-their results; no callback receives raw input.
-
-Keep the compatibility justification beside the declaration and add colocated
-tests for recognized and unrecognized input.
+For a predicate, use the schema directly. Otherwise decode the owned value at
+the actual ingress.
 
 ## What lint enforces
 
-The boundary-aware rules enforce suspicious use of open parameters,
-constraining schemas, bounded tolerant descriptors, narrow converter results,
-and the absence of assertion laundering. A declaration discharges only the
-undeclared-boundary diagnostic; the target's other lint rules continue to
-apply inside it.
+- `require-declared-boundary`: an open parameter is read only as a decode's
+  raw input.
+- `require-constraining-schema`: a decoded schema narrows its input.
+- `require-bounded-tolerant-boundary`: a decoded `Union` lists only
+  constraining variants.
+- `no-raw-boundary-data-escape`: the decoded value does not leave as an open
+  value or through an assertion.
+- `no-constant-declare-guard`: a `Schema.declare` guard does not return a
+  constant boolean.
 
 Treat lint as a guard against recognizable patterns, not proof of semantic
-correctness. Imported schemas and custom validators still need review.
+correctness. A clean run does not prove that a schema matches its consumer,
+especially across imported or custom schemas.
 
 ## Verify the contract
 
-Test the real decoder with valid JSON that violates its consumer contract:
-missing required fields, wrong types, and malformed nested values. Check the
-intended handling of additional fields and inherited required fields. Prove
-that replacing concrete validation with JSON-only parsing breaks these tests.
+- Exercise the real production decoder with representative valid values and
+  with valid JSON that violates the consumer contract: missing required fields,
+  wrong field types, and malformed nested values. Rejecting non-JSON values
+  alone is insufficient.
+- Prove these tests fail if concrete validation is replaced with JSON-only
+  parsing. Import the real decoder rather than reconstructing it.
+- Exercise every tolerant variant and an input that matches none of them.
+- For object contracts, prove that unknown or inherited fields cannot escape
+  when the owned contract excludes them, and that inherited required fields
+  cannot make an otherwise invalid input pass.
 
-Trace affected consumers before removing a declaration. Report this evidence
-for each changed declaration, including why a removed declaration is no longer
-a trust transition.
+Trace field reads through affected callers before changing or removing a
+declaration. Remove one only after proving that no application contract is
+bypassed.
+
+## Report the review
+
+For every added, changed, or removed declaration, record its raw source and
+owner, its actual ingress, its strict or tolerant classification and reason,
+its owned output and the fields its consumers rely on, and the evidence. Include
+the consumer trace for removed declarations. A review is complete only when
+every declaration has one actual ingress, one owned output, consumer-contract
+rejection tests, and no open strict-versus-tolerant decision.

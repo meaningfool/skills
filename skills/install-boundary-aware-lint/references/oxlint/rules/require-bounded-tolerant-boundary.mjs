@@ -1,7 +1,8 @@
 import {
-  getBoundaryHelperNames,
-  getStaticName,
-  unwrapExpression,
+  getEffectSchemaDecoderSchema,
+  getEffectSchemaUnionMembers,
+  isConstrainingEffectSchema,
+  readEffectSchemaScope,
 } from "../shared.mjs";
 
 export const requireBoundedTolerantBoundaryRule = {
@@ -9,89 +10,37 @@ export const requireBoundedTolerantBoundaryRule = {
     type: "problem",
     docs: {
       description:
-        "Require boundary.tolerant(...) to name its source, enumerate schema-backed variants, and declare its fallback failure.",
+        "Require a tolerant decode, an Effect Schema Union decode, to list only constraining variants, so it fails on anything else.",
     },
     messages: {
-      boundedDescriptorRequired:
-        "boundary.tolerant(...) requires a non-empty static source, one or more explicit schema-backed variants, and a failure(...) fallback.",
+      boundedUnionRequired:
+        "A tolerant Effect Schema decode requires one or more variants, each a constraining schema. A Union member such as Unknown, Any or Json lets raw data through undecoded instead of failing.",
     },
   },
   create(context) {
+    let scope = readEffectSchemaScope({ body: [] });
+
     return {
+      Program(node) {
+        scope = readEffectSchemaScope(node);
+      },
       CallExpression(node) {
-        if (!isTolerantBoundaryCall(node)) return;
-        const descriptor = unwrapExpression(node.arguments?.[0]);
-        const helpers = getBoundaryHelperNames(context);
-        if (!isBoundedDescriptor(descriptor, helpers.failure)) {
-          context.report({
-            node: descriptor ?? node,
-            messageId: "boundedDescriptorRequired",
-          });
-        }
+        const decoded = getEffectSchemaDecoderSchema(node, scope);
+        if (decoded !== undefined) checkEffectSchemaUnion(decoded, node, scope, context);
       },
     };
   },
 };
 
-function isTolerantBoundaryCall(node) {
-  const callee = unwrapExpression(node.callee);
-  return (
-    callee?.type === "MemberExpression" &&
-    callee.computed === false &&
-    callee.object?.type === "Identifier" &&
-    callee.object.name === "boundary" &&
-    callee.property?.type === "Identifier" &&
-    callee.property.name === "tolerant"
-  );
-}
-
-function isBoundedDescriptor(descriptor, failureNames) {
-  if (descriptor?.type !== "ObjectExpression") return false;
-  const source = propertyValue(descriptor, "source");
-  const variants = propertyValue(descriptor, "variants");
-  const otherwise = unwrapExpression(propertyValue(descriptor, "otherwise"));
-
-  if (!isNonEmptyStaticString(source)) return false;
-  if (variants?.type !== "ArrayExpression" || variants.elements.length === 0) {
-    return false;
+function checkEffectSchemaUnion(schema, decoder, scope, context) {
+  const members = getEffectSchemaUnionMembers(schema, scope);
+  if (members === null) return;
+  if (members.length === 0) {
+    context.report({ node: schema ?? decoder, messageId: "boundedUnionRequired" });
+    return;
   }
-  if (!variants.elements.every(isExplicitVariant)) return false;
-  return (
-    otherwise?.type === "CallExpression" &&
-    failureNames.includes(getStaticName(otherwise.callee))
-  );
-}
-
-function isExplicitVariant(node) {
-  const variant = unwrapExpression(node);
-  if (variant?.type !== "ObjectExpression") return false;
-  const schema = propertyValue(variant, "schema");
-  const convert = unwrapExpression(propertyValue(variant, "convert"));
-  return (
-    schema !== null &&
-    (convert?.type === "ArrowFunctionExpression" ||
-      convert?.type === "FunctionExpression")
-  );
-}
-
-function isNonEmptyStaticString(node) {
-  const value = unwrapExpression(node);
-  if (value?.type === "Literal") {
-    return typeof value.value === "string" && value.value.trim() !== "";
+  for (const member of members) {
+    if (member !== null && isConstrainingEffectSchema(member, scope)) continue;
+    context.report({ node: member ?? schema, messageId: "boundedUnionRequired" });
   }
-  return (
-    value?.type === "TemplateLiteral" &&
-    value.expressions.length === 0 &&
-    value.quasis[0]?.value?.cooked?.trim() !== ""
-  );
-}
-
-function propertyValue(object, name) {
-  const property = object.properties.find((candidate) =>
-    candidate.type === "Property" &&
-    !candidate.computed &&
-    ((candidate.key.type === "Identifier" && candidate.key.name === name) ||
-      (candidate.key.type === "Literal" && candidate.key.value === name)),
-  );
-  return property?.value ?? null;
 }

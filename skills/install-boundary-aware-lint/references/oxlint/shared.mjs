@@ -4,27 +4,7 @@ const functionNodeTypes = new Set([
   "FunctionExpression",
 ]);
 
-export function getBoundaryHelperNames(context) {
-  const configured = context.settings?.["boundary-contracts"] ?? {};
-  return {
-    failure: readNames(configured.failureNames, ["failure"]),
-  };
-}
-
-export function getStaticName(node) {
-  const expression = unwrapExpression(node);
-  if (expression?.type === "Identifier") return expression.name;
-  if (
-    expression?.type === "MemberExpression" &&
-    !expression.computed &&
-    expression.property?.type === "Identifier"
-  ) {
-    return expression.property.name;
-  }
-  return null;
-}
-
-export function unwrapExpression(node) {
+function unwrapExpression(node) {
   let current = node ?? null;
   while (
     current !== null &&
@@ -41,7 +21,7 @@ export function unwrapExpression(node) {
   return current;
 }
 
-export function isFunctionNode(node) {
+function isFunctionNode(node) {
   return node !== null && functionNodeTypes.has(node.type);
 }
 
@@ -71,59 +51,6 @@ export function getParameterName(parameter, sourceCode) {
   }
   if (parameter?.type === "Identifier") return parameter.name;
   return sourceCode.getText(parameter).replace(/\s*:\s*(?:unknown|any)\s*$/u, "");
-}
-
-export function isBoundaryCallbackParameter(node, parameter) {
-  return node.params?.[0] === parameter && isDescriptorConverter(node);
-}
-
-function isDescriptorConverter(node) {
-  const property = node.parent;
-  if (
-    property?.type !== "Property" ||
-    property.computed ||
-    property.key?.type !== "Identifier" ||
-    property.key.name !== "convert"
-  ) {
-    return false;
-  }
-
-  const object = property.parent;
-  if (object?.type !== "ObjectExpression") return false;
-  const directCall = object.parent;
-  if (
-    directCall?.type === "CallExpression" &&
-    unwrapExpression(directCall.arguments?.[0]) === object
-  ) {
-    const callee = unwrapExpression(directCall.callee);
-    return callee?.type === "Identifier" && callee.name === "boundary";
-  }
-
-  const variants = object.parent;
-  const variantsProperty = variants?.parent;
-  const descriptor = variantsProperty?.parent;
-  const tolerantCall = descriptor?.parent;
-  if (
-    variants?.type !== "ArrayExpression" ||
-    variantsProperty?.type !== "Property" ||
-    variantsProperty.computed ||
-    variantsProperty.key?.type !== "Identifier" ||
-    variantsProperty.key.name !== "variants" ||
-    descriptor?.type !== "ObjectExpression" ||
-    tolerantCall?.type !== "CallExpression" ||
-    unwrapExpression(tolerantCall.arguments?.[0]) !== descriptor
-  ) {
-    return false;
-  }
-  const callee = unwrapExpression(tolerantCall.callee);
-  return (
-    callee?.type === "MemberExpression" &&
-    !callee.computed &&
-    callee.object?.type === "Identifier" &&
-    callee.object.name === "boundary" &&
-    callee.property?.type === "Identifier" &&
-    callee.property.name === "tolerant"
-  );
 }
 
 export function getFunctionReturnType(node) {
@@ -260,8 +187,272 @@ function getStaticTypeName(node) {
   return node?.type === "Identifier" ? node.name : null;
 }
 
-function readNames(value, fallback) {
-  if (!Array.isArray(value)) return fallback;
-  const names = value.filter((name) => typeof name === "string" && name.length > 0);
-  return names.length === 0 ? fallback : names;
+/**
+ * The identifiers in a function's body named like a parameter: in its own body only, or with
+ * `nested`, also in the nested functions that do not declare a parameter of that name.
+ */
+export function findParameterReferences(functionNode, parameterName, { nested = false } = {}) {
+  const references = [];
+  visitReferences(functionNode.body);
+  return references;
+
+  function visitReferences(node) {
+    if (node === null || typeof node !== "object") return;
+    if (
+      node !== functionNode.body &&
+      isFunctionNode(node) &&
+      (!nested || declaresParameter(node, parameterName))
+    ) {
+      return;
+    }
+    if (node.type === "Identifier" && node.name === parameterName) {
+      references.push(node);
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "parent" || key === "tokens" || key === "comments" || key === "loc") {
+        continue;
+      }
+      if (Array.isArray(value)) {
+        for (const child of value) visitReferences(child);
+      } else {
+        visitReferences(value);
+      }
+    }
+  }
+}
+
+function declaresParameter(functionNode, name) {
+  return (functionNode.params ?? []).some((parameter) => {
+    let binding = parameter.type === "TSParameterProperty" ? parameter.parameter : parameter;
+    if (binding?.type === "AssignmentPattern") binding = binding.left;
+    if (binding?.type === "RestElement") binding = binding.argument;
+    return binding?.type === "Identifier" && binding.name === name;
+  });
+}
+
+// A property name, `value.raw` or `{ raw: value }`, names no binding.
+function isPropertyName(identifier) {
+  const parent = identifier.parent;
+  return (
+    (parent?.type === "MemberExpression" && !parent.computed && parent.property === identifier) ||
+    (parent?.type === "Property" &&
+      !parent.computed &&
+      !parent.shorthand &&
+      parent.key === identifier)
+  );
+}
+
+// Effect Schema decodes: raw data becomes an owned value
+// once, at a trust boundary, through an Effect Schema `decodeUnknown*` call. The rules know Effect
+// Schema only by its imports from `effect` or `effect/Schema`, so another schema language, or a
+// lookalike `Schema` from any other module, is not a decode.
+
+const effectSchemaDecoders = new Set([
+  "decodeUnknownEffect",
+  "decodeUnknownExit",
+  "decodeUnknownOption",
+  "decodeUnknownPromise",
+  "decodeUnknownResult",
+  "decodeUnknownSync",
+]);
+
+// Schemas that accept raw data without narrowing it to an owned value.
+const openEffectSchemas = new Set([
+  "Any",
+  "Json",
+  "JsonObject",
+  "ObjectKeyword",
+  "Unknown",
+  "UnknownFromJsonString",
+]);
+
+// Schemas that are open when their first argument is.
+const wrappingEffectSchemas = new Set([
+  "Array",
+  "NonEmptyArray",
+  "NullOr",
+  "NullishOr",
+  "UndefinedOr",
+  "fromJsonString",
+]);
+
+/** A file's Effect Schema imports and its module-level `const` bindings. */
+export function readEffectSchemaScope(program) {
+  const namespaces = new Set();
+  const named = new Map();
+  const constants = new Map();
+
+  for (const statement of program.body) {
+    if (statement.type === "ImportDeclaration") {
+      if (statement.importKind !== "type") readEffectSchemaImport(statement, namespaces, named);
+      continue;
+    }
+    const declaration =
+      statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
+    if (declaration?.type !== "VariableDeclaration" || declaration.kind !== "const") continue;
+    for (const declarator of declaration.declarations) {
+      if (declarator.id?.type === "Identifier" && declarator.init) {
+        constants.set(declarator.id.name, declarator.init);
+      }
+    }
+  }
+
+  return { namespaces, named, constants };
+}
+
+function readEffectSchemaImport(statement, namespaces, named) {
+  const source = statement.source?.value;
+  for (const specifier of statement.specifiers ?? []) {
+    if (specifier.importKind === "type") continue;
+    const local = specifier.local?.name;
+    if (source === "effect" && specifier.type === "ImportSpecifier") {
+      if (importedName(specifier) === "Schema") namespaces.add(local);
+    } else if (source === "effect/Schema") {
+      if (specifier.type === "ImportNamespaceSpecifier") namespaces.add(local);
+      if (specifier.type === "ImportSpecifier") named.set(local, importedName(specifier));
+    }
+  }
+}
+
+function importedName(specifier) {
+  const imported = specifier.imported;
+  return imported?.type === "Identifier" ? imported.name : imported?.value;
+}
+
+/** The Effect Schema export a reference names, such as `Unknown` for `Schema.Unknown`. */
+export function getEffectSchemaExport(node, scope) {
+  const expression = unwrapExpression(node);
+  if (expression?.type === "Identifier") return scope.named.get(expression.name) ?? null;
+  if (
+    expression?.type === "MemberExpression" &&
+    !expression.computed &&
+    expression.object?.type === "Identifier" &&
+    scope.namespaces.has(expression.object.name) &&
+    expression.property?.type === "Identifier"
+  ) {
+    return expression.property.name;
+  }
+  return null;
+}
+
+/** A module `const` followed to its value, through aliases; any other expression as it is. */
+function resolveConstant(node, scope) {
+  let current = unwrapExpression(node);
+  const seen = new Set();
+  while (
+    current?.type === "Identifier" &&
+    scope.constants.has(current.name) &&
+    !seen.has(current.name)
+  ) {
+    seen.add(current.name);
+    current = unwrapExpression(scope.constants.get(current.name));
+  }
+  return current;
+}
+
+/**
+ * The schema of an Effect Schema decoder, `Schema.decodeUnknownSync(schema)` or a module `const`
+ * bound to one; undefined when the expression is not a decoder.
+ */
+export function getEffectSchemaDecoderSchema(node, scope) {
+  const decoder = resolveConstant(node, scope);
+  if (decoder?.type !== "CallExpression") return undefined;
+  return effectSchemaDecoders.has(getEffectSchemaExport(decoder.callee, scope))
+    ? (decoder.arguments?.[0] ?? null)
+    : undefined;
+}
+
+/** Whether a call applies an Effect Schema decoder to raw input: `decoder(raw)`. */
+export function isEffectSchemaDecodeApplication(node, scope) {
+  return (
+    node?.type === "CallExpression" &&
+    getEffectSchemaDecoderSchema(node.callee, scope) !== undefined
+  );
+}
+
+/**
+ * The open parameters a function reads only as the raw input of Effect Schema decodes, in its body
+ * and its nested functions, which makes the function a trust-boundary decoder for them.
+ */
+export function getEffectSchemaDecodedParameters(functionNode, scope, sourceCode) {
+  return (functionNode.params ?? []).filter((parameter) => {
+    if (!isOpenType(getParameterAnnotation(parameter)?.typeAnnotation)) return false;
+    const references = findParameterReferences(
+      functionNode,
+      getParameterName(parameter, sourceCode),
+      { nested: true },
+    ).filter((reference) => !isPropertyName(reference));
+    return (
+      references.length > 0 &&
+      references.every(
+        (reference) =>
+          isEffectSchemaDecodeApplication(reference.parent, scope) &&
+          reference.parent.arguments[0] === reference,
+      )
+    );
+  });
+}
+
+/**
+ * Whether an Effect Schema narrows raw input to an owned value. `Unknown`, `Any`, the object
+ * keyword, any JSON and an empty struct do not, nor does a record of their values or an array or
+ * nullable wrapper of one. A schema the file does not define, such as an import or a class, counts
+ * as narrowing: lint catches the recognizable patterns and review owns the rest.
+ */
+export function isConstrainingEffectSchema(node, scope) {
+  const schema = resolveConstant(node, scope);
+  if (schema === null || schema === undefined) return false;
+  if (schema.type === "Identifier" && schema.name === "undefined") return false;
+
+  const name = getEffectSchemaExport(schema, scope);
+  if (name !== null) return !openEffectSchemas.has(name);
+  if (schema.type !== "CallExpression") return true;
+
+  const constructor = getEffectSchemaExport(schema.callee, scope);
+  const [first, second] = schema.arguments ?? [];
+  if (constructor === "Struct") {
+    const fields = resolveConstant(first, scope);
+    return !(fields?.type === "ObjectExpression" && fields.properties.length === 0);
+  }
+  if (constructor === "Record") return isConstrainingEffectSchema(second, scope);
+  if (wrappingEffectSchemas.has(constructor)) return isConstrainingEffectSchema(first, scope);
+  return true;
+}
+
+/**
+ * The variants of a tolerant Effect Schema decode, `Schema.Union([...])`, looking through
+ * `fromJsonString`; null when the schema is not a union.
+ */
+export function getEffectSchemaUnionMembers(node, scope) {
+  const schema = resolveConstant(node, scope);
+  if (schema?.type !== "CallExpression") return null;
+  const constructor = getEffectSchemaExport(schema.callee, scope);
+  if (constructor === "fromJsonString") {
+    return getEffectSchemaUnionMembers(schema.arguments?.[0], scope);
+  }
+  if (constructor !== "Union") return null;
+  const members = resolveConstant(schema.arguments?.[0], scope);
+  return members?.type === "ArrayExpression" ? members.elements : (schema.arguments ?? []);
+}
+
+/**
+ * Whether a function only returns a constant boolean, as `() => true` or
+ * `function () { return false; }` do. Used as a guard or a converter, it certifies its input
+ * without checking it.
+ */
+export function returnsConstantBoolean(node) {
+  const fn = unwrapExpression(node);
+  if (fn?.type !== "ArrowFunctionExpression" && fn?.type !== "FunctionExpression") return false;
+  if (fn.body?.type !== "BlockStatement") return isBooleanLiteral(unwrapExpression(fn.body));
+  const [statement] = fn.body.body;
+  return (
+    fn.body.body.length === 1 &&
+    statement.type === "ReturnStatement" &&
+    isBooleanLiteral(unwrapExpression(statement.argument))
+  );
+}
+
+function isBooleanLiteral(node) {
+  return node?.type === "Literal" && typeof node.value === "boolean";
 }

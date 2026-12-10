@@ -11,62 +11,67 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installBoundaryAssets } from "./install.mjs";
+import { installBoundaryAssets, parseArguments } from "./install.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "boundary-aware-installer-test-"));
 
 try {
+  assert.deepEqual(parseArguments([]), { destination: "tools/oxlint/boundary-aware" });
+  assert.deepEqual(parseArguments(["--destination", "lint/boundary"]), {
+    destination: "lint/boundary",
+  });
+  // The runtime options went with the runtime: refuse them rather than ignore them.
+  assert.throws(() => parseArguments(["--skip-runtime"]), /Unknown argument: --skip-runtime/);
   assert.throws(
-    () =>
-      installBoundaryAssets({
-        cwd: root,
-        runtimeDestination: "tools/oxlint/boundary-aware",
-      }),
-    /must be different paths/,
+    () => parseArguments(["--runtime-destination", "tools/boundary-contracts"]),
+    /Unknown argument: --runtime-destination/,
   );
 
   const fresh = installBoundaryAssets({ cwd: root });
   assert.equal(fresh.changed, true);
   assert.deepEqual(
     fresh.components.map(({ component, changed }) => ({ component, changed })),
-    [
-      { component: "plugin", changed: true },
-      { component: "runtime", changed: true },
-    ],
+    [{ component: "plugin", changed: true }],
   );
-  assert.equal(
-    existsSync(join(root, "tools/oxlint/boundary-aware/index.mjs")),
-    true,
-  );
+  assert.equal(fresh.retiredRuntime, null);
+  for (const path of ["index.mjs", "shared.mjs", "rules/no-constant-declare-guard.mjs"]) {
+    assert.equal(existsSync(join(root, "tools/oxlint/boundary-aware", path)), true, path);
+  }
   assert.equal(
     existsSync(join(root, "tools/oxlint/boundary-aware/assessment.mjs")),
     false,
   );
-  assert.equal(
-    existsSync(join(root, "tools/boundary-contracts/boundary-contracts.mjs")),
-    true,
+  assert.equal(existsSync(join(root, "tools/boundary-contracts")), false);
+  const freshProvenance = JSON.parse(
+    readFileSync(join(root, "tools/oxlint/boundary-aware/.boundary-aware.json"), "utf8"),
   );
-  assert.equal(
-    existsSync(join(root, "tools/boundary-contracts/boundary-contracts.d.mts")),
-    true,
-  );
-  assert.equal(
-    existsSync(join(root, "tools/boundary-contracts/boundary-contracts.d.ts")),
-    false,
-  );
+  assert.equal(freshProvenance.source, "meaningfool/skills/install-boundary-aware-lint");
+  assert.equal(freshProvenance.component, "plugin");
+  assert.equal(freshProvenance.files.length, 7);
+
+  // A runtime that an earlier version installed stays untouched and is reported.
+  const runtimeRoot = join(root, "tools/boundary-contracts");
+  const runtimeProvenance = `${JSON.stringify({
+    source: "meaningfool/skills/install-boundary-aware-lint",
+    version: 2,
+    component: "runtime",
+    files: [],
+  })}\n`;
+  mkdirSync(runtimeRoot, { recursive: true });
+  writeFileSync(join(runtimeRoot, ".boundary-aware.json"), runtimeProvenance);
+  writeFileSync(join(runtimeRoot, "boundary-contracts.mjs"), "// imported by the target\n");
 
   const pluginMtime = statSync(join(root, "tools/oxlint/boundary-aware/index.mjs")).mtimeMs;
-  const runtimeMtime = statSync(join(root, "tools/boundary-contracts/boundary-contracts.mjs")).mtimeMs;
+  const runtimeMtime = statSync(join(runtimeRoot, "boundary-contracts.mjs")).mtimeMs;
   const current = installBoundaryAssets({ cwd: root });
   assert.equal(current.changed, false);
+  assert.equal(current.retiredRuntime, runtimeRoot);
   assert.equal(
     statSync(join(root, "tools/oxlint/boundary-aware/index.mjs")).mtimeMs,
     pluginMtime,
   );
-  assert.equal(
-    statSync(join(root, "tools/boundary-contracts/boundary-contracts.mjs")).mtimeMs,
-    runtimeMtime,
-  );
+  assert.equal(statSync(join(runtimeRoot, "boundary-contracts.mjs")).mtimeMs, runtimeMtime);
+  assert.equal(readFileSync(join(runtimeRoot, ".boundary-aware.json"), "utf8"), runtimeProvenance);
 
   const pluginRoot = join(root, "tools/oxlint/boundary-aware");
   const provenancePath = join(pluginRoot, ".boundary-aware.json");
@@ -129,7 +134,6 @@ try {
       () => installBoundaryAssets({ cwd: conflictRoot }),
       /unmanaged boundary-aware installation/,
     );
-    assert.equal(existsSync(join(conflictRoot, "tools/boundary-contracts")), false);
   } finally {
     rmSync(conflictRoot, { recursive: true, force: true });
   }

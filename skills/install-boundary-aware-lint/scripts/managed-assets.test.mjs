@@ -24,6 +24,7 @@ const boundaryRules = [
   "boundary-aware/require-constraining-schema",
   "boundary-aware/require-bounded-tolerant-boundary",
   "boundary-aware/no-raw-boundary-data-escape",
+  "boundary-aware/no-constant-declare-guard",
 ];
 // Undeclared raw input: the boundary-aware rules report it in application source.
 const rawInputSource = [
@@ -242,11 +243,6 @@ function lintConfig() {
     jsPlugins: [
       { name: "boundary-aware", specifier: "./tools/oxlint/boundary-aware/index.mjs" },
     ],
-    settings: {
-      "boundary-contracts": {
-        failureNames: ["failure"],
-      },
-    },
     rules: Object.fromEntries(boundaryRules.map((rule) => [rule, "error"])),
   };
 }
@@ -258,12 +254,10 @@ function moduleConfig({ lint, fmt }) {
 function writeManagedViolations(target) {
   const content = "const shape={broken:true}\n";
   writeText(join(target, "tools/oxlint/boundary-aware/managed-violation.mjs"), content);
-  writeText(join(target, "tools/boundary-contracts/managed-violation.mjs"), content);
 }
 
 async function assertIdempotentInstallation(target) {
   rmSync(join(target, "tools/oxlint/boundary-aware/managed-violation.mjs"));
-  rmSync(join(target, "tools/boundary-contracts/managed-violation.mjs"));
   const before = snapshot(target);
   const boundary = installBoundaryAssets({ cwd: target });
   assert.equal(boundary.changed, false);
