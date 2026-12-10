@@ -20,12 +20,13 @@ Install them from there.
   those decodes and `Schema.declare` guards.
 - `test-policy` applies portable test-quality principles before implementation
   and during review; its bundled procedure also supports requested suite audits.
-- `implement-issues` implements GitHub issues one pull request at a time, each
-  built by a fresh implementer agent and checked by a fresh reviewer agent, and
-  merges each once its checks pass. `implement-issues-no-review` does the same
-  without the reviewer. Both run in any harness that can start helper agents,
-  and ask for each agent's model unless the target repository's instructions
-  name it.
+- `implement-issues` implements GitHub issues with one pull request per issue,
+  each built by a fresh implementer agent and checked by a fresh reviewer
+  agent, and merges each once its checks pass. Asked to work without review,
+  it lets the implementer's own gate accept each unit instead. It runs in any
+  harness that can start helper agents, with one reference file per platform
+  (Claude Code cloud and local, Codex local, and a default), and asks for each
+  agent's model unless the session's loaded instructions name it.
 - `let-me-see` prepares an environment and manual verification scenarios.
 - `workspace-clean-up` audits and cleans Git worktrees, branches, and stashes.
 - `wrap-up` completes repository work through PR, merge, and cleanup.
