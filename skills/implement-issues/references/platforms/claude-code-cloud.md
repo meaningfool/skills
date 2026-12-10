@@ -7,7 +7,7 @@ Each helper is a cloud session with a machine of its own. Local subagents sharin
 The session has tools that create cloud sessions and message them: `create_session` and `send_message`, from the `claude-code-remote` server. Claude Code on the web has them. A local session may too, and then this file applies.
 
 - **Harness key:** `claude`.
-- **Saving model answers:** files in a cloud container are lost with it. Do not save there. Give the user the lines to add to the personal instructions their sessions load, such as `~/.claude/CLAUDE.md` on their own machine.
+- **Saving model answers:** nowhere. A cloud session does not load personal instructions from the user's machine, such as `~/.claude/CLAUDE.md`, and files in its container are lost with it. Ask for each unset key at every run, unless the user's request names the models.
 
 ## 2. Starting A Helper
 
