@@ -1,0 +1,195 @@
+{
+  "schema_version": 1,
+  "baseline": {
+    "model": "claude-fable-5.2",
+    "effort": "high",
+    "trials": 3,
+    "date": "2026-12-21",
+    "tolerance_c_share": 0.05,
+    "unanimous_char_agreement": 0.963
+  },
+  "cases": [
+    {
+      "id": "boundary-model-planning",
+      "repo": "meaningfool/boundary-model",
+      "commit": "3af634b9bfbb",
+      "files": [
+        "skills/use-boundary-model/SKILL.md",
+        "skills/use-boundary-model/references/map-format.md",
+        "skills/shape-boundaries/SKILL.md",
+        "skills/slice/SKILL.md",
+        "skills/refine/SKILL.md"
+      ],
+      "expected": {
+        "total": 32223,
+        "P": 8306,
+        "C": 15581,
+        "F": 8336,
+        "c_share": 0.652
+      }
+    },
+    {
+      "id": "meanpowers-planning",
+      "repo": "meaningfool/meanpowers",
+      "commit": "720d696a9898",
+      "files": [
+        "skills/shape/SKILL.md",
+        "skills/shape/references/shaping-concepts.md",
+        "skills/shape/references/final-shaping-document-template.md",
+        "skills/shape/references/spike.md",
+        "skills/shape/references/spike-document-template.md",
+        "skills/write-spec/SKILL.md",
+        "skills/write-spec/references/acceptance-gates.md",
+        "skills/write-spec/references/spec-document-template.md",
+        "skills/write-plan/SKILL.md",
+        "skills/write-plan/references/plan-document-template.md"
+      ],
+      "expected": {
+        "total": 57788,
+        "P": 22294,
+        "C": 20463,
+        "F": 15031,
+        "c_share": 0.479
+      }
+    },
+    {
+      "id": "clarity-core",
+      "repo": "addyosmani/clarity",
+      "commit": "e27ceeff6036",
+      "files": [
+        "SKILL.md",
+        "references/edit.md",
+        "references/interview.md",
+        "references/longform.md",
+        "references/medium.md",
+        "references/review.md"
+      ],
+      "expected": {
+        "total": 29111,
+        "P": 15875,
+        "C": 11860,
+        "F": 1376,
+        "c_share": 0.428
+      }
+    },
+    {
+      "id": "pocock-grill-with-docs",
+      "repo": "mattpocock/skills",
+      "commit": "6634aff3416b",
+      "files": [
+        "skills/productivity/grilling/SKILL.md",
+        "skills/engineering/grill-with-docs/SKILL.md",
+        "skills/engineering/domain-modeling/SKILL.md",
+        "skills/engineering/domain-modeling/GLOSSARY-FORMAT.md",
+        "skills/engineering/domain-modeling/ADR-FORMAT.md"
+      ],
+      "expected": {
+        "total": 10364,
+        "P": 5699,
+        "C": 2552,
+        "F": 2113,
+        "c_share": 0.309
+      }
+    },
+    {
+      "id": "impeccable-design-direction",
+      "repo": "pbakaus/impeccable",
+      "commit": "cd6468b3fa29",
+      "files": [
+        ".agent/skills/impeccable/SKILL.md",
+        ".agent/skills/impeccable/reference/shape.md",
+        ".agent/skills/impeccable/reference/new-work.md",
+        ".agent/skills/impeccable/reference/new-work-world.md",
+        ".agent/skills/impeccable/reference/mode-operate.md",
+        ".agent/skills/impeccable/reference/mode-persuade.md",
+        ".agent/skills/impeccable/reference/mode-read.md"
+      ],
+      "expected": {
+        "total": 67489,
+        "P": 46867,
+        "C": 18307,
+        "F": 2315,
+        "c_share": 0.281
+      }
+    },
+    {
+      "id": "superpowers-v5-planning",
+      "repo": "obra/superpowers",
+      "commit": "1f20bef3f59b",
+      "files": [
+        "skills/brainstorming/SKILL.md",
+        "skills/writing-plans/SKILL.md"
+      ],
+      "expected": {
+        "total": 16258,
+        "P": 14299,
+        "C": 1137,
+        "F": 822,
+        "c_share": 0.074
+      }
+    },
+    {
+      "id": "superpowers-v7-planning",
+      "repo": "obra/superpowers",
+      "commit": "522986dabe61",
+      "files": [
+        "skills/brainstorming/SKILL.md",
+        "skills/writing-plans/SKILL.md"
+      ],
+      "expected": {
+        "total": 27609,
+        "P": 24741,
+        "C": 1587,
+        "F": 1281,
+        "c_share": 0.06
+      }
+    },
+    {
+      "id": "pocock-grill-me",
+      "repo": "mattpocock/skills",
+      "commit": "a6bdfd9fed6c",
+      "files": [
+        "grill-me/SKILL.md"
+      ],
+      "expected": {
+        "total": 365,
+        "P": 365,
+        "C": 0,
+        "F": 0,
+        "c_share": 0.0
+      }
+    }
+  ],
+  "assertions": {
+    "rank_order_pairs": [
+      [
+        "boundary-model-planning",
+        "meanpowers-planning"
+      ],
+      [
+        "boundary-model-planning",
+        "clarity-core"
+      ],
+      [
+        "meanpowers-planning",
+        "pocock-grill-with-docs"
+      ],
+      [
+        "clarity-core",
+        "impeccable-design-direction"
+      ],
+      [
+        "pocock-grill-with-docs",
+        "superpowers-v7-planning"
+      ],
+      [
+        "impeccable-design-direction",
+        "superpowers-v7-planning"
+      ],
+      [
+        "superpowers-v7-planning",
+        "pocock-grill-me"
+      ]
+    ]
+  }
+}

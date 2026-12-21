@@ -30,3 +30,4 @@ Install them from there.
 - `let-me-see` prepares an environment and manual verification scenarios.
 - `workspace-clean-up` audits and cleans Git worktrees, branches, and stashes.
 - `wrap-up` completes repository work through PR, merge, and cleanup.
+- `pcf-skill-rater` measures an agent skill's conceptual (`C`), procedural (`P`), and format (`F`) body character weights and reports `C / (C + P)`.
