@@ -1,11 +1,12 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "baseline": {
     "model": "claude-fable-5.2",
     "effort": "high",
     "trials": 3,
-    "date": "2026-12-21",
+    "date": "2026-12-22",
     "tolerance_c_share": 0.05,
+    "tolerance_grounding_share": 0.12,
     "unanimous_char_agreement": 0.963
   },
   "cases": [
@@ -160,6 +161,137 @@
       }
     }
   ],
+  "grounding_cases": [
+    {
+      "id": "use-boundary-model",
+      "repo": "meaningfool/boundary-model",
+      "commit": "3af634b9bfbb",
+      "files": [
+        "skills/use-boundary-model/SKILL.md",
+        "skills/use-boundary-model/references/map-format.md"
+      ],
+      "expected": {
+        "total": 23441,
+        "pass1_c_share": 0.828,
+        "concepts_range": [18, 21],
+        "litmus_share": 0.85,
+        "pair_share": 0.671,
+        "neither_share": 0.1
+      }
+    },
+    {
+      "id": "layers-conceptual-model",
+      "repo": "jamiemill/layers-skills",
+      "commit": "a201dc8c2011",
+      "files": [
+        "skills/layers-conceptual-model/SKILL.md"
+      ],
+      "expected": {
+        "total": 7316,
+        "pass1_c_share": 0.449,
+        "concepts_range": [9, 11],
+        "litmus_share": 0.872,
+        "pair_share": 0.391,
+        "neither_share": 0.128
+      }
+    },
+    {
+      "id": "impeccable-design-direction",
+      "repo": "pbakaus/impeccable",
+      "commit": "cd6468b3fa29",
+      "files": [
+        ".agent/skills/impeccable/SKILL.md",
+        ".agent/skills/impeccable/reference/shape.md",
+        ".agent/skills/impeccable/reference/new-work.md",
+        ".agent/skills/impeccable/reference/new-work-world.md",
+        ".agent/skills/impeccable/reference/mode-operate.md",
+        ".agent/skills/impeccable/reference/mode-persuade.md",
+        ".agent/skills/impeccable/reference/mode-read.md"
+      ],
+      "expected": {
+        "total": 67489,
+        "pass1_c_share": 0.273,
+        "concepts_range": [35, 36],
+        "litmus_share": 0.717,
+        "pair_share": 0.283,
+        "neither_share": 0.264
+      }
+    },
+    {
+      "id": "clarity-core",
+      "repo": "addyosmani/clarity",
+      "commit": "e27ceeff6036",
+      "files": [
+        "SKILL.md",
+        "references/edit.md",
+        "references/interview.md",
+        "references/longform.md",
+        "references/medium.md",
+        "references/review.md"
+      ],
+      "expected": {
+        "total": 29111,
+        "pass1_c_share": 0.358,
+        "concepts_range": [16, 18],
+        "litmus_share": 0.5,
+        "pair_share": 0.059,
+        "neither_share": 0.5
+      }
+    },
+    {
+      "id": "meanpowers-shape",
+      "repo": "meaningfool/meanpowers",
+      "commit": "720d696a9898",
+      "files": [
+        "skills/shape/SKILL.md",
+        "skills/shape/references/shaping-concepts.md",
+        "skills/shape/references/spike.md",
+        "skills/shape/references/final-shaping-document-template.md",
+        "skills/shape/references/spike-document-template.md"
+      ],
+      "expected": {
+        "total": 25174,
+        "pass1_c_share": 0.402,
+        "concepts_range": [19, 21],
+        "litmus_share": 0.377,
+        "pair_share": 0.148,
+        "neither_share": 0.575
+      }
+    },
+    {
+      "id": "pocock-domain-modeling",
+      "repo": "mattpocock/skills",
+      "commit": "6634aff3416b",
+      "files": [
+        "skills/engineering/domain-modeling/SKILL.md",
+        "skills/engineering/domain-modeling/ADR-FORMAT.md",
+        "skills/engineering/domain-modeling/GLOSSARY-FORMAT.md"
+      ],
+      "expected": {
+        "total": 8582,
+        "pass1_c_share": 0.386,
+        "concepts_range": [4, 7],
+        "litmus_count": 1,
+        "pair_count": 1,
+        "neither_share": 0.627
+      }
+    },
+    {
+      "id": "superpowers-v7-brainstorming",
+      "repo": "obra/superpowers",
+      "commit": "522986dabe61",
+      "files": [
+        "skills/brainstorming/SKILL.md"
+      ],
+      "expected": {
+        "total": 17448,
+        "pass1_c_share": 0.032,
+        "concepts_max": 4,
+        "pair_count": 0,
+        "skip_percentages": true
+      }
+    }
+  ],
   "assertions": {
     "rank_order_pairs": [
       [
@@ -189,6 +321,54 @@
       [
         "superpowers-v7-planning",
         "pocock-grill-me"
+      ]
+    ],
+    "grounding_rank_order_pairs": [
+      [
+        "use-boundary-model",
+        "clarity-core"
+      ],
+      [
+        "use-boundary-model",
+        "meanpowers-shape"
+      ],
+      [
+        "use-boundary-model",
+        "pocock-domain-modeling"
+      ],
+      [
+        "layers-conceptual-model",
+        "clarity-core"
+      ],
+      [
+        "layers-conceptual-model",
+        "meanpowers-shape"
+      ],
+      [
+        "layers-conceptual-model",
+        "pocock-domain-modeling"
+      ],
+      [
+        "impeccable-design-direction",
+        "meanpowers-shape"
+      ],
+      [
+        "impeccable-design-direction",
+        "pocock-domain-modeling"
+      ]
+    ],
+    "pair_rank_order_pairs": [
+      [
+        "use-boundary-model",
+        "clarity-core"
+      ],
+      [
+        "use-boundary-model",
+        "meanpowers-shape"
+      ],
+      [
+        "layers-conceptual-model",
+        "clarity-core"
       ]
     ]
   }
