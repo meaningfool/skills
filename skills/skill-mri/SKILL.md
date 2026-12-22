@@ -1,9 +1,9 @@
 ---
-name: pcf-skill-rater
+name: skill-mri
 description: Audit one or more agent skills or skill suites across three lenses, coupling structure (ArtMax ECS and Cycle %), conceptual versus procedural balance (C / (C + P)), and concept grounding (litmus tests and borderline pairs), and render a tabbed HTML report. Use when evaluating skill quality, comparing skill suites, diagnosing vague concepts, or mapping skill coupling.
 ---
 
-# PCF skill rater
+# Skill MRI
 
 Audit one skill, one multi-skill suite, or a comparison of multiple targets across coupling structure, conceptual weight, and concept grounding, then present the findings in a clean tabbed HTML report.
 

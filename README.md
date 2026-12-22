@@ -30,7 +30,7 @@ Install them from there.
 - `let-me-see` prepares an environment and manual verification scenarios.
 - `workspace-clean-up` audits and cleans Git worktrees, branches, and stashes.
 - `wrap-up` completes repository work through PR, merge, and cleanup.
-- `pcf-skill-rater` audits one or more agent skills or suites across three
+- `skill-mri` audits one or more agent skills or suites across three
   lenses: conceptual versus procedural weight (`C / (C + P)`), concept grounding
   via litmus tests and borderline contrast pairs, and coupling structure
   (`ArtMax ECS` and `Cycle %`), producing a tabbed HTML report.
