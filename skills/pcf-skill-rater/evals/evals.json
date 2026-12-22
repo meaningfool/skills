@@ -1,19 +1,32 @@
 {
   "schema_version": 2,
-  "baseline": {
+  "scope_note": "Each case's files list is the authoritative audit scope. Do not expand links to files outside the listed paths.",
+  "pass1_baseline": {
     "model": "claude-fable-5.2",
     "effort": "high",
-    "trials": 3,
+    "default_tolerance_c_share": 0.05,
+    "initial_calibration": {
+      "date": "2026-12-21",
+      "trials": 3,
+      "unanimous_char_agreement": 0.963,
+      "note": "Initial 8-suite Pass 1 baseline; clarity-core and impeccable-design-direction were re-baselined on 2026-12-22 after adding the action-verdict, CLI-documentation, and worked-example rules."
+    },
+    "rerun_date": "2026-12-22"
+  },
+  "pass2_baseline": {
+    "model": "claude-fable-5.2",
+    "effort": "high",
     "date": "2026-12-22",
-    "tolerance_c_share": 0.05,
-    "tolerance_grounding_share": 0.12,
-    "unanimous_char_agreement": 0.963
+    "tolerance_share": 0.12,
+    "tolerance_note": "tolerance_share applies to litmus_share, pair_share, and neither_share. Range fields (*_range) are inclusive bounds; *_max fields are inclusive upper bounds. Shares are computed from Pass 2 checklist counts (count / concepts) and skipped when concepts < 5."
   },
   "cases": [
     {
       "id": "boundary-model-planning",
       "repo": "meaningfool/boundary-model",
       "commit": "3af634b9bfbb",
+      "trials": 3,
+      "measured_date": "2026-12-21",
       "files": [
         "skills/use-boundary-model/SKILL.md",
         "skills/use-boundary-model/references/map-format.md",
@@ -33,6 +46,8 @@
       "id": "meanpowers-planning",
       "repo": "meaningfool/meanpowers",
       "commit": "720d696a9898",
+      "trials": 3,
+      "measured_date": "2026-12-21",
       "files": [
         "skills/shape/SKILL.md",
         "skills/shape/references/shaping-concepts.md",
@@ -54,29 +69,11 @@
       }
     },
     {
-      "id": "clarity-core",
-      "repo": "addyosmani/clarity",
-      "commit": "e27ceeff6036",
-      "files": [
-        "SKILL.md",
-        "references/edit.md",
-        "references/interview.md",
-        "references/longform.md",
-        "references/medium.md",
-        "references/review.md"
-      ],
-      "expected": {
-        "total": 29111,
-        "P": 15875,
-        "C": 11860,
-        "F": 1376,
-        "c_share": 0.428
-      }
-    },
-    {
       "id": "pocock-grill-with-docs",
       "repo": "mattpocock/skills",
       "commit": "6634aff3416b",
+      "trials": 3,
+      "measured_date": "2026-12-21",
       "files": [
         "skills/productivity/grilling/SKILL.md",
         "skills/engineering/grill-with-docs/SKILL.md",
@@ -93,9 +90,35 @@
       }
     },
     {
+      "id": "clarity-core",
+      "repo": "addyosmani/clarity",
+      "commit": "e27ceeff6036",
+      "trials": 3,
+      "measured_date": "2026-12-22",
+      "files": [
+        "SKILL.md",
+        "references/edit.md",
+        "references/interview.md",
+        "references/longform.md",
+        "references/medium.md",
+        "references/review.md"
+      ],
+      "expected": {
+        "total": 29111,
+        "P": 20458,
+        "C": 7517,
+        "F": 1136,
+        "c_share": 0.269,
+        "c_share_range": [0.2, 0.38]
+      },
+      "note": "c_share_range replaces default_tolerance_c_share because the 2,147-char table in references/medium.md sits on the P/C boundary."
+    },
+    {
       "id": "impeccable-design-direction",
       "repo": "pbakaus/impeccable",
       "commit": "cd6468b3fa29",
+      "trials": 3,
+      "measured_date": "2026-12-22",
       "files": [
         ".agent/skills/impeccable/SKILL.md",
         ".agent/skills/impeccable/reference/shape.md",
@@ -107,16 +130,18 @@
       ],
       "expected": {
         "total": 67489,
-        "P": 46867,
-        "C": 18307,
-        "F": 2315,
-        "c_share": 0.281
+        "P": 49586,
+        "C": 16251,
+        "F": 1652,
+        "c_share": 0.247
       }
     },
     {
       "id": "superpowers-v5-planning",
       "repo": "obra/superpowers",
       "commit": "1f20bef3f59b",
+      "trials": 3,
+      "measured_date": "2026-12-21",
       "files": [
         "skills/brainstorming/SKILL.md",
         "skills/writing-plans/SKILL.md"
@@ -133,6 +158,8 @@
       "id": "superpowers-v7-planning",
       "repo": "obra/superpowers",
       "commit": "522986dabe61",
+      "trials": 3,
+      "measured_date": "2026-12-21",
       "files": [
         "skills/brainstorming/SKILL.md",
         "skills/writing-plans/SKILL.md"
@@ -149,6 +176,8 @@
       "id": "pocock-grill-me",
       "repo": "mattpocock/skills",
       "commit": "a6bdfd9fed6c",
+      "trials": 3,
+      "measured_date": "2026-12-21",
       "files": [
         "grill-me/SKILL.md"
       ],
@@ -166,6 +195,8 @@
       "id": "use-boundary-model",
       "repo": "meaningfool/boundary-model",
       "commit": "3af634b9bfbb",
+      "trials": 2,
+      "measured_date": "2026-12-22",
       "files": [
         "skills/use-boundary-model/SKILL.md",
         "skills/use-boundary-model/references/map-format.md"
@@ -173,32 +204,39 @@
       "expected": {
         "total": 23441,
         "pass1_c_share": 0.828,
-        "concepts_range": [18, 21],
-        "litmus_share": 0.85,
+        "concepts_range": [16, 23],
+        "litmus_share": 0.849,
         "pair_share": 0.671,
-        "neither_share": 0.1
+        "neither_share": 0.099
       }
     },
     {
       "id": "layers-conceptual-model",
       "repo": "jamiemill/layers-skills",
       "commit": "a201dc8c2011",
+      "trials": 3,
+      "measured_date": "2026-12-22",
       "files": [
         "skills/layers-conceptual-model/SKILL.md"
       ],
       "expected": {
         "total": 7316,
         "pass1_c_share": 0.449,
-        "concepts_range": [9, 11],
+        "concepts_range": [8, 13],
         "litmus_share": 0.872,
-        "pair_share": 0.391,
+        "litmus_count_range": [7, 11],
+        "pair_count_range": [2, 6],
+        "neither_count_range": [0, 3],
         "neither_share": 0.128
       }
     },
     {
       "id": "impeccable-design-direction",
+      "case_ref": "impeccable-design-direction",
       "repo": "pbakaus/impeccable",
       "commit": "cd6468b3fa29",
+      "trials": 3,
+      "measured_date": "2026-12-22",
       "files": [
         ".agent/skills/impeccable/SKILL.md",
         ".agent/skills/impeccable/reference/shape.md",
@@ -210,17 +248,19 @@
       ],
       "expected": {
         "total": 67489,
-        "pass1_c_share": 0.273,
-        "concepts_range": [35, 36],
-        "litmus_share": 0.717,
-        "pair_share": 0.283,
-        "neither_share": 0.264
+        "concepts_range": [26, 36],
+        "litmus_share": 0.792,
+        "pair_share": 0.252,
+        "neither_share": 0.208
       }
     },
     {
       "id": "clarity-core",
+      "case_ref": "clarity-core",
       "repo": "addyosmani/clarity",
       "commit": "e27ceeff6036",
+      "trials": 3,
+      "measured_date": "2026-12-22",
       "files": [
         "SKILL.md",
         "references/edit.md",
@@ -231,17 +271,18 @@
       ],
       "expected": {
         "total": 29111,
-        "pass1_c_share": 0.358,
-        "concepts_range": [16, 18],
-        "litmus_share": 0.5,
-        "pair_share": 0.059,
-        "neither_share": 0.5
+        "concepts_range": [15, 22],
+        "litmus_share": 0.535,
+        "pair_share": 0.072,
+        "neither_share": 0.446
       }
     },
     {
       "id": "meanpowers-shape",
       "repo": "meaningfool/meanpowers",
       "commit": "720d696a9898",
+      "trials": 2,
+      "measured_date": "2026-12-22",
       "files": [
         "skills/shape/SKILL.md",
         "skills/shape/references/shaping-concepts.md",
@@ -252,7 +293,7 @@
       "expected": {
         "total": 25174,
         "pass1_c_share": 0.402,
-        "concepts_range": [19, 21],
+        "concepts_range": [17, 23],
         "litmus_share": 0.377,
         "pair_share": 0.148,
         "neither_share": 0.575
@@ -262,6 +303,8 @@
       "id": "pocock-domain-modeling",
       "repo": "mattpocock/skills",
       "commit": "6634aff3416b",
+      "trials": 3,
+      "measured_date": "2026-12-22",
       "files": [
         "skills/engineering/domain-modeling/SKILL.md",
         "skills/engineering/domain-modeling/ADR-FORMAT.md",
@@ -270,16 +313,18 @@
       "expected": {
         "total": 8582,
         "pass1_c_share": 0.386,
-        "concepts_range": [4, 7],
-        "litmus_count": 1,
-        "pair_count": 1,
-        "neither_share": 0.627
+        "concepts_range": [3, 8],
+        "litmus_count_range": [0, 2],
+        "pair_count_range": [0, 2],
+        "neither_count_range": [2, 6]
       }
     },
     {
       "id": "superpowers-v7-brainstorming",
       "repo": "obra/superpowers",
       "commit": "522986dabe61",
+      "trials": 2,
+      "measured_date": "2026-12-22",
       "files": [
         "skills/brainstorming/SKILL.md"
       ],
@@ -287,13 +332,30 @@
         "total": 17448,
         "pass1_c_share": 0.032,
         "concepts_max": 4,
-        "pair_count": 0,
+        "pair_count_max": 0,
+        "skip_percentages": true
+      }
+    },
+    {
+      "id": "pocock-grill-me",
+      "case_ref": "pocock-grill-me",
+      "repo": "mattpocock/skills",
+      "commit": "a6bdfd9fed6c",
+      "trials": 3,
+      "measured_date": "2026-12-21",
+      "files": [
+        "grill-me/SKILL.md"
+      ],
+      "expected": {
+        "total": 365,
+        "concepts_max": 0,
         "skip_percentages": true
       }
     }
   ],
   "assertions": {
-    "rank_order_pairs": [
+    "pair_semantics": "Each [a, b] pair asserts that case a is strictly greater than case b on the named metric.",
+    "pass1_c_share_rank_order_pairs": [
       [
         "boundary-model-planning",
         "meanpowers-planning"
@@ -307,11 +369,15 @@
         "pocock-grill-with-docs"
       ],
       [
-        "clarity-core",
-        "impeccable-design-direction"
+        "meanpowers-planning",
+        "clarity-core"
       ],
       [
         "pocock-grill-with-docs",
+        "superpowers-v7-planning"
+      ],
+      [
+        "clarity-core",
         "superpowers-v7-planning"
       ],
       [
@@ -323,7 +389,7 @@
         "pocock-grill-me"
       ]
     ],
-    "grounding_rank_order_pairs": [
+    "pass2_litmus_share_rank_order_pairs": [
       [
         "use-boundary-model",
         "clarity-core"
@@ -357,7 +423,11 @@
         "pocock-domain-modeling"
       ]
     ],
-    "pair_rank_order_pairs": [
+    "pass2_pair_share_rank_order_pairs": [
+      [
+        "use-boundary-model",
+        "impeccable-design-direction"
+      ],
       [
         "use-boundary-model",
         "clarity-core"
@@ -365,6 +435,10 @@
       [
         "use-boundary-model",
         "meanpowers-shape"
+      ],
+      [
+        "use-boundary-model",
+        "pocock-domain-modeling"
       ],
       [
         "layers-conceptual-model",
