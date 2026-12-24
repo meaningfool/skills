@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "scope_note": "Each case's files list is the authoritative audit scope. Do not expand links to files outside the listed paths.",
   "pass1_baseline": {
     "model": "claude-fable-5.2",
@@ -19,6 +19,15 @@
     "date": "2026-12-22",
     "tolerance_share": 0.12,
     "tolerance_note": "tolerance_share applies to litmus_share, pair_share, and neither_share. Range fields (*_range) are inclusive bounds; *_max fields are inclusive upper bounds. Shares are computed from Pass 2 checklist counts (count / concepts) and skipped when concepts < 5."
+  },
+  "pass3_baseline": {
+    "model": "claude-fable-5.2",
+    "effort": "high",
+    "trials": 3,
+    "date": "2026-12-22",
+    "tolerance_artmax_ecs_kb": 1.5,
+    "tolerance_cycle_pct": 2.0,
+    "note": "All four pinned coupling suites hit 0.00 KB ArtMax ECS spread and 0.00 pp Cycle % spread across 3 independent blind trials."
   },
   "cases": [
     {
@@ -353,6 +362,111 @@
       }
     }
   ],
+  "coupling_cases": [
+    {
+      "id": "clarity-modules",
+      "repo": "addyosmani/clarity",
+      "commit": "e27ceeff6036",
+      "trials": 3,
+      "measured_date": "2026-12-22",
+      "files": [
+        "SKILL.md",
+        "references/edit.md",
+        "references/interview.md",
+        "references/longform.md",
+        "references/medium.md",
+        "references/review.md"
+      ],
+      "expected": {
+        "unit_count": 6,
+        "total_kb": 28.87,
+        "private_artifact_count": 0,
+        "artmax_ecs_kb": 9.82,
+        "cycle_pct": 0.0
+      }
+    },
+    {
+      "id": "tstack-all",
+      "repo": "t3dotgg/tstack",
+      "commit": "b4260d887cf2",
+      "trials": 3,
+      "measured_date": "2026-12-22",
+      "files": [
+        "skills/babysit-pr/SKILL.md",
+        "skills/catch-up/SKILL.md",
+        "skills/council/SKILL.md",
+        "skills/file-pr/SKILL.md",
+        "skills/full-send/SKILL.md",
+        "skills/full-stop/SKILL.md",
+        "skills/leaving-pr-comments/SKILL.md",
+        "skills/modernize/SKILL.md",
+        "skills/sol-loop/SKILL.md",
+        "skills/takeover/SKILL.md"
+      ],
+      "expected": {
+        "unit_count": 10,
+        "total_kb": 24.02,
+        "private_artifact_count": 0,
+        "artmax_ecs_kb": 10.51,
+        "cycle_pct": 0.0
+      }
+    },
+    {
+      "id": "boundary-model-all",
+      "repo": "meaningfool/boundary-model",
+      "commit": "3af634b9bfbb",
+      "trials": 3,
+      "measured_date": "2026-12-22",
+      "files": [
+        "skills/extract-boundaries/SKILL.md",
+        "skills/refine/SKILL.md",
+        "skills/review-boundaries/SKILL.md",
+        "skills/shape-boundaries/SKILL.md",
+        "skills/slice/SKILL.md",
+        "skills/to-issues/SKILL.md",
+        "skills/update-boundaries/SKILL.md",
+        "skills/use-boundary-model/SKILL.md",
+        "skills/use-boundary-model/references/map-format.md",
+        "skills/visualize-boundaries/SKILL.md"
+      ],
+      "expected": {
+        "unit_count": 9,
+        "total_kb": 62.27,
+        "private_artifact_count_range": [1, 2],
+        "artmax_ecs_kb": 47.67,
+        "cycle_pct": 0.0
+      }
+    },
+    {
+      "id": "meanpowers-all",
+      "repo": "meaningfool/meanpowers",
+      "commit": "720d696a9898",
+      "trials": 3,
+      "measured_date": "2026-12-22",
+      "files": [
+        "skills/capture/SKILL.md",
+        "skills/shape/SKILL.md",
+        "skills/shape/references/shaping-concepts.md",
+        "skills/shape/references/final-shaping-document-template.md",
+        "skills/shape/references/spike.md",
+        "skills/shape/references/spike-document-template.md",
+        "skills/use-meanpowers/SKILL.md",
+        "skills/use-meanpowers/references/file-management.md",
+        "skills/write-plan/SKILL.md",
+        "skills/write-plan/references/plan-document-template.md",
+        "skills/write-spec/SKILL.md",
+        "skills/write-spec/references/acceptance-gates.md",
+        "skills/write-spec/references/spec-document-template.md"
+      ],
+      "expected": {
+        "unit_count": 5,
+        "total_kb": 66.07,
+        "private_artifact_count_range": [2, 4],
+        "artmax_ecs_kb": 66.07,
+        "cycle_pct": 100.0
+      }
+    }
+  ],
   "assertions": {
     "pair_semantics": "Each [a, b] pair asserts that case a is strictly greater than case b on the named metric.",
     "pass1_c_share_rank_order_pairs": [
@@ -443,6 +557,34 @@
       [
         "layers-conceptual-model",
         "clarity-core"
+      ]
+    ],
+    "pass3_artmax_ecs_rank_order_pairs": [
+      [
+        "meanpowers-all",
+        "boundary-model-all"
+      ],
+      [
+        "boundary-model-all",
+        "tstack-all"
+      ],
+      [
+        "boundary-model-all",
+        "clarity-modules"
+      ]
+    ],
+    "pass3_cycle_pct_rank_order_pairs": [
+      [
+        "meanpowers-all",
+        "boundary-model-all"
+      ],
+      [
+        "meanpowers-all",
+        "tstack-all"
+      ],
+      [
+        "meanpowers-all",
+        "clarity-modules"
       ]
     ]
   }
